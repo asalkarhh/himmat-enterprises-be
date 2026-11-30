@@ -32,12 +32,18 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             @Param("name") String name,
             @Param("id") Long id);
 
-    @Query("SELECT p FROM Product p JOIN FETCH p.brand JOIN FETCH p.subcategory sub JOIN FETCH sub.category WHERE " +
+    @Query(value = "SELECT p FROM Product p JOIN FETCH p.brand JOIN FETCH p.subcategory sub JOIN FETCH sub.category WHERE " +
            "(:brandId IS NULL OR p.brand.id = :brandId) AND " +
            "(:subcategoryId IS NULL OR p.subcategory.id = :subcategoryId) AND " +
            "(:categoryId IS NULL OR p.subcategory.category.id = :categoryId) AND " +
            "(:isActive IS NULL OR p.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(p.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))",
+           countQuery = "SELECT COUNT(p) FROM Product p WHERE " +
+           "(:brandId IS NULL OR p.brand.id = :brandId) AND " +
+           "(:subcategoryId IS NULL OR p.subcategory.id = :subcategoryId) AND " +
+           "(:categoryId IS NULL OR p.subcategory.category.id = :categoryId) AND " +
+           "(:isActive IS NULL OR p.isActive = :isActive) AND " +
+           "(cast(:search as string) IS NULL OR LOWER(p.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<Product> searchProducts(@Param("brandId") Long brandId,
                                 @Param("categoryId") Long categoryId,
                                 @Param("subcategoryId") Long subcategoryId,

@@ -208,7 +208,6 @@ public class InvoiceService {
                     .direction(StockMovementDirection.OUT)
                     .movementType(StockMovementType.SALE)
                     .sourceEffectKey("SALE-" + invoiceNumber + "-LINE-" + lineIdx)
-                    .expectedVersion(lineReq.getExpectedVariantVersion())
                     .build());
 
             fingerprintBuilder.append(variant.getId())

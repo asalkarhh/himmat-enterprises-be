@@ -4,8 +4,8 @@ spring:
 
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/himmat_dev}
-    username: ${SPRING_DATASOURCE_USERNAME:saurabhasalkar}
-    password: ${SPRING_DATASOURCE_PASSWORD:}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:Sumit@salkar123}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
@@ -62,7 +62,7 @@ springdoc:
 app:
   security:
     jwt:
-      secret: ${APP_SECURITY_JWT_SECRET:}
+      secret: ${APP_SECURITY_JWT_SECRET:my-super-secret-jwt-key-that-is-at-least-32-characters-long}
       expiration-seconds: ${APP_SECURITY_JWT_EXPIRATION_SECONDS:1800}
       issuer: ${APP_SECURITY_JWT_ISSUER:himmat-enterprises}
       audience: ${APP_SECURITY_JWT_AUDIENCE:himmat-app}

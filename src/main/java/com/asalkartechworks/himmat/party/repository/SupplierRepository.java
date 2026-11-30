@@ -28,11 +28,11 @@ public interface SupplierRepository extends JpaRepository<Supplier, Long> {
 
     @Query("SELECT s FROM Supplier s WHERE " +
            "(:isActive IS NULL OR s.isActive = :isActive) AND " +
-           "(:search IS NULL OR " +
-           "LOWER(s.supplierCode) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
-           "LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
-           "(s.phone IS NOT NULL AND s.phone LIKE CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR " +
+           "LOWER(s.supplierCode) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR " +
+           "LOWER(s.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR " +
+           "(s.phone IS NOT NULL AND s.phone LIKE CONCAT('%', cast(:search as string), '%')))")
     Page<Supplier> searchSuppliers(@Param("search") String search,
-                                  @Param("isActive") Boolean isActive,
-                                  Pageable pageable);
+                                   @Param("isActive") Boolean isActive,
+                                   Pageable pageable);
 }

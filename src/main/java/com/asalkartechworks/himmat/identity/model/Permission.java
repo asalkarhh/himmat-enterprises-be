@@ -85,9 +85,11 @@ public final class Permission {
         if (role == null) {
             return Collections.emptySet();
         }
-        return switch (role) {
-            case OWNER -> new LinkedHashSet<>(ALL_PERMISSIONS);
-            case MANAGER -> new LinkedHashSet<>(MANAGER_PERMISSIONS);
-        };
+        if (role == UserRole.OWNER) {
+            return new LinkedHashSet<>(ALL_PERMISSIONS);
+        } else if (role == UserRole.MANAGER) {
+            return new LinkedHashSet<>(MANAGER_PERMISSIONS);
+        }
+        return Collections.emptySet();
     }
 }

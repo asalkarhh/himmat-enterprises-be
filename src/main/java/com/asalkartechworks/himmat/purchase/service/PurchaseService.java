@@ -201,7 +201,6 @@ public class PurchaseService {
                     .quantity(lineReq.getQuantity())
                     .direction(StockMovementDirection.IN)
                     .movementType(StockMovementType.PURCHASE_RECEIPT)
-                    .expectedVersion(lineReq.getVariantVersion())
                     .build());
         }
 

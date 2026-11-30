@@ -24,7 +24,7 @@ public interface BrandRepository extends JpaRepository<Brand, Long> {
 
     @Query("SELECT b FROM Brand b WHERE " +
            "(:isActive IS NULL OR b.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(b.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(b.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<Brand> searchBrands(@Param("search") String search,
                              @Param("isActive") Boolean isActive,
                              Pageable pageable);

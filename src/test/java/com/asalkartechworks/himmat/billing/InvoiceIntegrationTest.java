@@ -912,6 +912,35 @@ class InvoiceIntegrationTest {
                 .andExpect(status().isCreated());
     }
 
+    @Test
+    @DisplayName("createInvoice: succeeds with expectedVariantVersion even when InventoryBalance.version differs from ProductVariant.version")
+    void testCreateInvoice_succeedsWhenInventoryVersionDiffersFromVariantVersion() throws Exception {
+        InventoryBalance ib = inventoryBalanceRepository.findByVariantId(variant1.getId()).orElseThrow();
+        ib.setQuantityOnHand(ib.getQuantityOnHand() + 5);
+        inventoryBalanceRepository.saveAndFlush(ib);
+
+        ProductVariant refreshedVariant = productVariantRepository.findById(variant1.getId()).orElseThrow();
+        InventoryBalance refreshedBalance = inventoryBalanceRepository.findByVariantId(variant1.getId()).orElseThrow();
+        assertThat(refreshedBalance.getVersion()).isNotEqualTo(refreshedVariant.getVersion());
+
+        CreateInvoiceRequest req = CreateInvoiceRequest.builder()
+                .customerId(testCustomer.getId())
+                .lines(List.of(
+                        InvoiceLineRequest.builder()
+                                .variantId(refreshedVariant.getId())
+                                .quantity(1)
+                                .expectedVariantVersion(refreshedVariant.getVersion())
+                                .build()
+                ))
+                .build();
+
+        mockMvc.perform(post("/api/v1/invoices")
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated());
+    }
+
     @Autowired
     private com.asalkartechworks.himmat.shared.idempotency.repository.BusinessEventRepository businessEventRepository;
 }

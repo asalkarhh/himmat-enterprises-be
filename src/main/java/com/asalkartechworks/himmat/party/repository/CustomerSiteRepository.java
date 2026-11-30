@@ -31,7 +31,7 @@ public interface CustomerSiteRepository extends JpaRepository<CustomerSite, Long
     @Query("SELECT s FROM CustomerSite s WHERE " +
            "s.customer.id = :customerId AND " +
            "(:isActive IS NULL OR s.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(s.siteName) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(s.siteName) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<CustomerSite> searchSites(@Param("customerId") Long customerId,
                                    @Param("search") String search,
                                    @Param("isActive") Boolean isActive,

@@ -104,70 +104,67 @@ public class PricingService {
         String discountSource = "NONE";
         List<String> warnings = new ArrayList<>();
 
-        switch (method) {
-            case MRP_DISCOUNT -> {
-                if (lineReq.getUnitPriceOverride() != null) {
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
-                } else {
-                    if (variant.getMrpInclTax() == null) {
-                        throw new ValidationException("MRP inclusive of tax is not configured for variant: " + variant.getSku());
-                    }
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(variant.getMrpInclTax());
+        if (method == PricingMethod.MRP_DISCOUNT) {
+            if (lineReq.getUnitPriceOverride() != null) {
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
+            } else {
+                if (variant.getMrpInclTax() == null) {
+                    throw new ValidationException("MRP inclusive of tax is not configured for variant: " + variant.getSku());
                 }
-
-                if (lineReq.getDiscountPct() != null) {
-                    discountPct = MoneyPolicy.roundPercent(lineReq.getDiscountPct());
-                    discountSource = "EXPLICIT_LINE_OVERRIDE";
-                } else if (category != null && category.getSalesDiscountPct() != null && category.getSalesDiscountPct().compareTo(BigDecimal.ZERO) > 0) {
-                    discountPct = MoneyPolicy.roundPercent(category.getSalesDiscountPct());
-                    discountSource = "CATEGORY_SALES_DISCOUNT";
-                } else {
-                    discountPct = BigDecimal.ZERO.setScale(MoneyPolicy.PERCENT_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
-                    discountSource = "NONE";
-                }
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(variant.getMrpInclTax());
             }
-            case COST_PLUS -> {
-                if (lineReq.getUnitPriceOverride() != null) {
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
-                } else {
-                    if (variant.getPurchaseCostExclTax() == null || variant.getProfitPct() == null || variant.getGstRatePct() == null) {
-                        throw new ValidationException(
-                                "COST_PLUS pricing requires configured purchase cost, profit percentage, and GST rate for variant: " + variant.getSku()
-                        );
-                    }
-                    // baseInclusivePrice = purchaseCostExclTax * (1 + profitPct / 100) * (1 + gstRatePct / 100)
-                    BigDecimal cost = variant.getPurchaseCostExclTax();
-                    BigDecimal profitMultiplier = BigDecimal.ONE.add(variant.getProfitPct().divide(ONE_HUNDRED, 10, RoundingMode.HALF_UP));
-                    BigDecimal gstMultiplier = BigDecimal.ONE.add(variant.getGstRatePct().divide(ONE_HUNDRED, 10, RoundingMode.HALF_UP));
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(cost.multiply(profitMultiplier).multiply(gstMultiplier));
-                }
 
-                // Rule: Do NOT apply category sales discount automatically to COST_PLUS!
-                if (lineReq.getDiscountPct() != null) {
-                    discountPct = MoneyPolicy.roundPercent(lineReq.getDiscountPct());
-                    discountSource = "EXPLICIT_LINE_OVERRIDE";
-                } else {
-                    discountPct = BigDecimal.ZERO.setScale(MoneyPolicy.PERCENT_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
-                    discountSource = "NONE";
-                }
-            }
-            case FIXED -> {
-                if (lineReq.getUnitPriceOverride() != null) {
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
-                } else {
-                    if (variant.getFixedPriceInclTax() == null) {
-                        throw new ValidationException("Fixed price inclusive of tax is not configured for variant: " + variant.getSku());
-                    }
-                    baseInclusivePrice = MoneyPolicy.roundUnitRate(variant.getFixedPriceInclTax());
-                }
-
-                if (lineReq.getDiscountPct() != null && lineReq.getDiscountPct().compareTo(BigDecimal.ZERO) > 0) {
-                    throw new ValidationException("Discounts are prohibited on FIXED pricing method for variant: " + variant.getSku());
-                }
+            if (lineReq.getDiscountPct() != null) {
+                discountPct = MoneyPolicy.roundPercent(lineReq.getDiscountPct());
+                discountSource = "EXPLICIT_LINE_OVERRIDE";
+            } else if (category != null && category.getSalesDiscountPct() != null && category.getSalesDiscountPct().compareTo(BigDecimal.ZERO) > 0) {
+                discountPct = MoneyPolicy.roundPercent(category.getSalesDiscountPct());
+                discountSource = "CATEGORY_SALES_DISCOUNT";
+            } else {
                 discountPct = BigDecimal.ZERO.setScale(MoneyPolicy.PERCENT_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
                 discountSource = "NONE";
             }
-            default -> throw new ValidationException("Unsupported pricing method: " + method);
+        } else if (method == PricingMethod.COST_PLUS) {
+            if (lineReq.getUnitPriceOverride() != null) {
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
+            } else {
+                if (variant.getPurchaseCostExclTax() == null || variant.getProfitPct() == null || variant.getGstRatePct() == null) {
+                    throw new ValidationException(
+                            "COST_PLUS pricing requires configured purchase cost, profit percentage, and GST rate for variant: " + variant.getSku()
+                    );
+                }
+                // baseInclusivePrice = purchaseCostExclTax * (1 + profitPct / 100) * (1 + gstRatePct / 100)
+                BigDecimal cost = variant.getPurchaseCostExclTax();
+                BigDecimal profitMultiplier = BigDecimal.ONE.add(variant.getProfitPct().divide(ONE_HUNDRED, 10, RoundingMode.HALF_UP));
+                BigDecimal gstMultiplier = BigDecimal.ONE.add(variant.getGstRatePct().divide(ONE_HUNDRED, 10, RoundingMode.HALF_UP));
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(cost.multiply(profitMultiplier).multiply(gstMultiplier));
+            }
+
+            // Rule: Do NOT apply category sales discount automatically to COST_PLUS!
+            if (lineReq.getDiscountPct() != null) {
+                discountPct = MoneyPolicy.roundPercent(lineReq.getDiscountPct());
+                discountSource = "EXPLICIT_LINE_OVERRIDE";
+            } else {
+                discountPct = BigDecimal.ZERO.setScale(MoneyPolicy.PERCENT_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
+                discountSource = "NONE";
+            }
+        } else if (method == PricingMethod.FIXED) {
+            if (lineReq.getUnitPriceOverride() != null) {
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(lineReq.getUnitPriceOverride());
+            } else {
+                if (variant.getFixedPriceInclTax() == null) {
+                    throw new ValidationException("Fixed price inclusive of tax is not configured for variant: " + variant.getSku());
+                }
+                baseInclusivePrice = MoneyPolicy.roundUnitRate(variant.getFixedPriceInclTax());
+            }
+
+            if (lineReq.getDiscountPct() != null && lineReq.getDiscountPct().compareTo(BigDecimal.ZERO) > 0) {
+                throw new ValidationException("Discounts are prohibited on FIXED pricing method for variant: " + variant.getSku());
+            }
+            discountPct = BigDecimal.ZERO.setScale(MoneyPolicy.PERCENT_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
+            discountSource = "NONE";
+        } else {
+            throw new ValidationException("Unsupported pricing method: " + method);
         }
 
         // Calculate authoritative net unit price: baseInclusivePrice * (1 - discountPct / 100)

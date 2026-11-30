@@ -1,6 +1,8 @@
 package com.asalkartechworks.himmat.identity.dto;
 
 import com.asalkartechworks.himmat.identity.model.UserRole;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -19,7 +21,11 @@ public class UserSummaryDto {
     private String username;
     private String displayName;
     private UserRole role;
+
+    @JsonProperty("isActive")
+    @JsonAlias({"active", "isActive"})
     private boolean isActive;
+
     private Long version;
     private Instant createdAt;
     private Instant updatedAt;

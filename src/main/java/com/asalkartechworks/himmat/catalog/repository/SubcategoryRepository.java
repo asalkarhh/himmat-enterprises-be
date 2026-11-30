@@ -25,9 +25,9 @@ public interface SubcategoryRepository extends JpaRepository<Subcategory, Long> 
     @Query("SELECT s FROM Subcategory s WHERE " +
            "(:categoryId IS NULL OR s.category.id = :categoryId) AND " +
            "(:isActive IS NULL OR s.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(s.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(s.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<Subcategory> searchSubcategories(@Param("categoryId") Long categoryId,
-                                         @Param("search") String search,
-                                         @Param("isActive") Boolean isActive,
-                                         Pageable pageable);
+                                          @Param("search") String search,
+                                          @Param("isActive") Boolean isActive,
+                                          Pageable pageable);
 }

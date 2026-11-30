@@ -30,12 +30,12 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
     @Query("SELECT c FROM Customer c WHERE " +
            "(:customerType IS NULL OR c.customerType = :customerType) AND " +
            "(:isActive IS NULL OR c.isActive = :isActive) AND " +
-           "(:search IS NULL OR " +
-           "LOWER(c.customerCode) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
-           "LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
-           "(c.phone IS NOT NULL AND c.phone LIKE CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR " +
+           "LOWER(c.customerCode) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR " +
+           "LOWER(c.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR " +
+           "(c.phone IS NOT NULL AND c.phone LIKE CONCAT('%', cast(:search as string), '%')))")
     Page<Customer> searchCustomers(@Param("search") String search,
-                                  @Param("customerType") CustomerType customerType,
-                                  @Param("isActive") Boolean isActive,
-                                  Pageable pageable);
+                                   @Param("customerType") CustomerType customerType,
+                                   @Param("isActive") Boolean isActive,
+                                   Pageable pageable);
 }

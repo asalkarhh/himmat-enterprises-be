@@ -8,13 +8,16 @@ import com.asalkartechworks.himmat.billing.model.CustomerRefundComponent;
 import com.asalkartechworks.himmat.billing.model.CustomerReturn;
 import com.asalkartechworks.himmat.billing.model.CustomerReturnLine;
 import com.asalkartechworks.himmat.billing.model.InvoiceDisplayFormat;
+import com.asalkartechworks.himmat.billing.model.ReceiptAllocation;
 import com.asalkartechworks.himmat.billing.model.SalesInvoice;
 import com.asalkartechworks.himmat.billing.model.SalesInvoiceLine;
 import com.asalkartechworks.himmat.billing.model.SalesInvoiceRevision;
 import com.asalkartechworks.himmat.billing.model.SalesInvoiceRevisionLine;
+import com.asalkartechworks.himmat.billing.model.SettlementStatus;
 import com.asalkartechworks.himmat.billing.repository.CustomerReceiptRepository;
 import com.asalkartechworks.himmat.billing.repository.CustomerRefundRepository;
 import com.asalkartechworks.himmat.billing.repository.CustomerReturnRepository;
+import com.asalkartechworks.himmat.billing.repository.ReceiptAllocationRepository;
 import com.asalkartechworks.himmat.billing.repository.SalesInvoiceLineRepository;
 import com.asalkartechworks.himmat.billing.repository.SalesInvoiceRepository;
 import com.asalkartechworks.himmat.billing.repository.SalesInvoiceRevisionRepository;
@@ -30,6 +33,7 @@ import com.asalkartechworks.himmat.party.repository.CustomerRepository;
 import com.asalkartechworks.himmat.party.repository.SupplierRepository;
 import com.asalkartechworks.himmat.purchase.dto.SupplierLedgerStatementDto;
 import com.asalkartechworks.himmat.purchase.model.PaymentComponent;
+import com.asalkartechworks.himmat.purchase.model.PaymentMethod;
 import com.asalkartechworks.himmat.purchase.model.Purchase;
 import com.asalkartechworks.himmat.purchase.model.PurchaseLine;
 import com.asalkartechworks.himmat.purchase.model.PurchaseReturn;
@@ -63,7 +67,9 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -76,6 +82,7 @@ public class PdfDocumentService {
     private final SalesInvoiceRevisionRepository salesInvoiceRevisionRepository;
     private final CustomerReturnRepository customerReturnRepository;
     private final CustomerReceiptRepository customerReceiptRepository;
+    private final ReceiptAllocationRepository receiptAllocationRepository;
     private final CustomerRefundRepository customerRefundRepository;
 
     private final PurchaseRepository purchaseRepository;
@@ -106,6 +113,10 @@ public class PdfDocumentService {
         SalesInvoice invoice = salesInvoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice not found: " + invoiceId));
         List<SalesInvoiceLine> lines = salesInvoiceLineRepository.findByInvoiceId(invoiceId);
+        List<ReceiptAllocation> allocations = receiptAllocationRepository.findByInvoiceId(invoiceId).stream()
+                .sorted(Comparator.comparing(ReceiptAllocation::getId))
+                .toList();
+        List<CustomerReturn> returns = customerReturnRepository.findByInvoiceIdOrderByReturnDateAsc(invoiceId);
         ShopSettings settings = getShopSettings();
 
         InvoiceDisplayFormat format = requestedFormat != null ? requestedFormat : invoice.getDisplayFormat();
@@ -117,7 +128,7 @@ public class PdfDocumentService {
         document.open();
 
         addHeaderSection(document, settings, isGst ? "TAX INVOICE" : "INVOICE", invoice.getInvoiceNumber(), invoice.getInvoiceDate());
-        addCustomerPartySection(document, invoice.getCustomer(), invoice.getCustomerName(), invoice.getInvoiceDate(), invoice.getDueDate());
+        addInvoicePartySection(document, invoice);
 
         // Line items table
         if (isGst) {
@@ -129,7 +140,7 @@ public class PdfDocumentService {
             addHeaderCell(table, "Qty");
             addHeaderCell(table, "Taxable");
             addHeaderCell(table, "GST");
-            addHeaderCell(table, "Total (₹)");
+            addHeaderCell(table, "Total (Rs.)");
 
             int idx = 1;
             for (SalesInvoiceLine line : lines) {
@@ -145,7 +156,7 @@ public class PdfDocumentService {
 
             addSummaryRow(table, "Total Taxable Amount", formatMoney(invoice.getTotalTaxableAmount()), 6);
             addSummaryRow(table, "Total GST Amount", formatMoney(invoice.getTotalGstAmount()), 6);
-            addGrandTotalRow(table, "Total Payable Amount", formatMoney(invoice.getTotalPayableAmount()), 6);
+            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(invoice.getTotalPayableAmount()), 6);
             document.add(table);
         } else {
             float[] widths = {1.5f, 6.5f, 2.5f, 1.5f, 2.5f, 2.5f};
@@ -154,8 +165,8 @@ public class PdfDocumentService {
             addHeaderCell(table, "Item Description");
             addHeaderCell(table, "Size");
             addHeaderCell(table, "Qty");
-            addHeaderCell(table, "Unit Net (₹)");
-            addHeaderCell(table, "Total (₹)");
+            addHeaderCell(table, "Unit Net (Rs.)");
+            addHeaderCell(table, "Total (Rs.)");
 
             int idx = 1;
             for (SalesInvoiceLine line : lines) {
@@ -171,8 +182,19 @@ public class PdfDocumentService {
             if (invoice.getTotalDiscountAmount() != null && invoice.getTotalDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
                 addSummaryRow(table, "Total Discount", "-" + formatMoney(invoice.getTotalDiscountAmount()), 5);
             }
-            addGrandTotalRow(table, "Total Payable Amount", formatMoney(invoice.getTotalPayableAmount()), 5);
+            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(invoice.getTotalPayableAmount()), 5);
             document.add(table);
+        }
+
+        // Settlement & Balance Summary
+        addInvoiceSettlementSummary(document, invoice);
+
+        // Payment & Credit Allocation History
+        addInvoicePaymentHistory(document, invoice, allocations);
+
+        // Returns & Credit Notes Applied (when present)
+        if (!returns.isEmpty()) {
+            addInvoiceReturnHistory(document, invoice, returns);
         }
 
         addFooterNote(document, "Thank you for your business!");
@@ -755,6 +777,219 @@ public class PdfDocumentService {
         table.addCell(right);
 
         document.add(table);
+    }
+
+    private void addInvoicePartySection(Document document, SalesInvoice invoice) {
+        PdfPTable table = new PdfPTable(2);
+        table.setWidthPercentage(100);
+        table.setSpacingAfter(14);
+
+        Customer customer = invoice.getCustomer();
+        PdfPCell left = new PdfPCell();
+        left.setBorder(PdfPCell.NO_BORDER);
+        left.addElement(new Paragraph("BILL TO:", FONT_HEADER));
+        left.addElement(new Paragraph(invoice.getCustomerName() != null ? invoice.getCustomerName() : (customer != null ? customer.getName() : "-"), FONT_BODY_BOLD));
+        if (invoice.getCustomerPhone() != null && !invoice.getCustomerPhone().isBlank()) {
+            left.addElement(new Paragraph("Phone: " + invoice.getCustomerPhone(), FONT_BODY));
+        } else if (customer != null && customer.getPhone() != null && !customer.getPhone().isBlank()) {
+            left.addElement(new Paragraph("Phone: " + customer.getPhone(), FONT_BODY));
+        }
+        String gstin = invoice.getCustomerGstin() != null && !invoice.getCustomerGstin().isBlank()
+                ? invoice.getCustomerGstin()
+                : (customer != null ? customer.getGstin() : null);
+        if (gstin != null && !gstin.isBlank()) {
+            left.addElement(new Paragraph("GSTIN: " + gstin, FONT_BODY));
+        }
+        if (invoice.getSiteName() != null && !invoice.getSiteName().isBlank()) {
+            left.addElement(new Paragraph("Delivery Site: " + invoice.getSiteName(), FONT_BODY));
+        }
+        table.addCell(left);
+
+        PdfPCell right = new PdfPCell();
+        right.setBorder(PdfPCell.NO_BORDER);
+        right.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        if (invoice.getDueDate() != null) {
+            Paragraph duePara = new Paragraph("Due Date: " + invoice.getDueDate().format(DATE_FMT), FONT_BODY_BOLD);
+            duePara.setAlignment(Element.ALIGN_RIGHT);
+            right.addElement(duePara);
+        }
+
+        SettlementStatus status = invoice.getSettlementStatus() != null ? invoice.getSettlementStatus() : SettlementStatus.UNPAID;
+        Color statusColor = switch (status) {
+            case PAID -> new Color(0, 120, 70);
+            case PARTIALLY_PAID -> new Color(180, 100, 0);
+            case UNPAID -> new Color(180, 30, 30);
+        };
+        Paragraph statusPara = new Paragraph(
+                "Payment Status: " + formatSettlementStatus(status),
+                new Font(Font.HELVETICA, 9, Font.BOLD, statusColor)
+        );
+        statusPara.setAlignment(Element.ALIGN_RIGHT);
+        statusPara.setSpacingBefore(3);
+        right.addElement(statusPara);
+
+        BigDecimal outstanding = invoice.getOutstandingAmount();
+        Paragraph outPara = new Paragraph(
+                "Balance Due: Rs. " + formatMoney(outstanding),
+                outstanding.compareTo(BigDecimal.ZERO) > 0 ? FONT_BODY_BOLD : FONT_MUTED
+        );
+        outPara.setAlignment(Element.ALIGN_RIGHT);
+        outPara.setSpacingBefore(2);
+        right.addElement(outPara);
+
+        table.addCell(right);
+        document.add(table);
+    }
+
+    private void addInvoiceSettlementSummary(Document document, SalesInvoice invoice) {
+        Paragraph heading = new Paragraph("PAYMENT STATUS & SETTLEMENT SUMMARY", FONT_HEADER);
+        heading.setSpacingBefore(4);
+        heading.setSpacingAfter(4);
+        document.add(heading);
+
+        float[] widths = {6.5f, 3.5f};
+        PdfPTable table = createTable(widths);
+        table.setSpacingBefore(2);
+        table.setSpacingAfter(12);
+
+        SettlementStatus status = invoice.getSettlementStatus() != null ? invoice.getSettlementStatus() : SettlementStatus.UNPAID;
+        BigDecimal totalReturned = invoice.getTotalReturnedAmount() != null ? invoice.getTotalReturnedAmount() : BigDecimal.ZERO;
+        BigDecimal effectivePayable = invoice.getEffectivePayableAmount();
+        BigDecimal totalPaid = invoice.getTotalAllocatedAmount() != null ? invoice.getTotalAllocatedAmount() : BigDecimal.ZERO;
+        BigDecimal outstanding = invoice.getOutstandingAmount();
+
+        addCell(table, "Payment Status", Element.ALIGN_LEFT);
+        addCell(table, formatSettlementStatus(status), Element.ALIGN_RIGHT);
+
+        addCell(table, "Invoice Total (Rs.)", Element.ALIGN_LEFT);
+        addCell(table, formatMoney(invoice.getTotalPayableAmount()), Element.ALIGN_RIGHT);
+
+        if (totalReturned.compareTo(BigDecimal.ZERO) > 0) {
+            addCell(table, "Less: Returns / Credit Applied (Rs.)", Element.ALIGN_LEFT);
+            addCell(table, "-" + formatMoney(totalReturned), Element.ALIGN_RIGHT);
+
+            addCell(table, "Effective Payable Amount (Rs.)", Element.ALIGN_LEFT);
+            addCell(table, formatMoney(effectivePayable), Element.ALIGN_RIGHT);
+        }
+
+        addCell(table, "Total Paid / Credit Allocated (Rs.)", Element.ALIGN_LEFT);
+        addCell(table, formatMoney(totalPaid), Element.ALIGN_RIGHT);
+
+        addGrandTotalRow(table, "Outstanding Balance Due (Rs.)", formatMoney(outstanding), 1);
+        document.add(table);
+    }
+
+    private void addInvoicePaymentHistory(Document document, SalesInvoice invoice, List<ReceiptAllocation> allocations) {
+        Paragraph heading = new Paragraph("PAYMENT HISTORY", FONT_HEADER);
+        heading.setSpacingBefore(2);
+        heading.setSpacingAfter(4);
+        document.add(heading);
+
+        if (allocations.isEmpty()) {
+            Paragraph empty = new Paragraph(
+                    "No payments or advance credit allocations recorded on this invoice yet.",
+                    FONT_MUTED
+            );
+            empty.setSpacingAfter(10);
+            document.add(empty);
+            return;
+        }
+
+        float[] widths = {2.1f, 2.3f, 2.7f, 4.1f, 2.3f};
+        PdfPTable table = createTable(widths);
+        table.setSpacingBefore(2);
+        table.setSpacingAfter(12);
+
+        addHeaderCell(table, "Receipt #");
+        addHeaderCell(table, "Date");
+        addHeaderCell(table, "Source");
+        addHeaderCell(table, "Payment Mode (Cash / Online)");
+        addHeaderCell(table, "Amount (Rs.)");
+
+        for (ReceiptAllocation alloc : allocations) {
+            CustomerReceipt receipt = alloc.getCustomerReceipt();
+            LocalDate receiptDate = receipt.getReceiptDate();
+            LocalDate allocDate = alloc.getCreatedAt() != null
+                    ? LocalDate.ofInstant(alloc.getCreatedAt(), BusinessClock.BUSINESS_ZONE)
+                    : receiptDate;
+
+            boolean isAdvanceCredit = alloc.getBusinessEvent() != null
+                    && receipt.getBusinessEvent() != null
+                    && !receipt.getBusinessEvent().getId().equals(alloc.getBusinessEvent().getId());
+
+            String dateText = receiptDate.format(DATE_FMT);
+            if (isAdvanceCredit && !allocDate.equals(receiptDate)) {
+                dateText = allocDate.format(DATE_FMT) + " (Rec: " + receiptDate.format(DATE_FMT) + ")";
+            }
+
+            String sourceText = isAdvanceCredit ? "Advance Credit Applied" : "Direct Payment";
+            if (receipt.getNotes() != null && !receipt.getNotes().isBlank()) {
+                sourceText = sourceText + " - " + receipt.getNotes().trim();
+            }
+
+            addCell(table, receipt.getReceiptNumber(), Element.ALIGN_LEFT);
+            addCell(table, dateText, Element.ALIGN_CENTER);
+            addCell(table, sourceText, Element.ALIGN_LEFT);
+            addCell(table, formatReceiptModes(receipt), Element.ALIGN_LEFT);
+            addCell(table, formatMoney(alloc.getAllocatedAmount()), Element.ALIGN_RIGHT);
+        }
+
+        addGrandTotalRow(table, "Total Paid / Credit Applied (Rs.)", formatMoney(invoice.getTotalAllocatedAmount()), 4);
+        document.add(table);
+    }
+
+    private void addInvoiceReturnHistory(Document document, SalesInvoice invoice, List<CustomerReturn> returns) {
+        Paragraph heading = new Paragraph("RETURNS & CREDIT NOTES APPLIED", FONT_HEADER);
+        heading.setSpacingBefore(2);
+        heading.setSpacingAfter(4);
+        document.add(heading);
+
+        float[] widths = {2.2f, 2.2f, 6.8f, 2.3f};
+        PdfPTable table = createTable(widths);
+        table.setSpacingBefore(2);
+        table.setSpacingAfter(12);
+
+        addHeaderCell(table, "Return #");
+        addHeaderCell(table, "Date");
+        addHeaderCell(table, "Reason");
+        addHeaderCell(table, "Credit (Rs.)");
+
+        for (CustomerReturn ret : returns) {
+            addCell(table, ret.getReturnNumber(), Element.ALIGN_LEFT);
+            addCell(table, ret.getReturnDate().format(DATE_FMT), Element.ALIGN_CENTER);
+            addCell(table, ret.getReason() != null && !ret.getReason().isBlank() ? ret.getReason() : "-", Element.ALIGN_LEFT);
+            addCell(table, formatMoney(ret.getTotalReturnAmount()), Element.ALIGN_RIGHT);
+        }
+
+        addGrandTotalRow(table, "Total Return Credit Applied (Rs.)", formatMoney(invoice.getTotalReturnedAmount()), 3);
+        document.add(table);
+    }
+
+    private String formatSettlementStatus(SettlementStatus status) {
+        if (status == null) return "UNPAID";
+        return switch (status) {
+            case PAID -> "PAID";
+            case PARTIALLY_PAID -> "PARTIALLY PAID";
+            case UNPAID -> "UNPAID";
+        };
+    }
+
+    private String formatReceiptModes(CustomerReceipt receipt) {
+        List<CustomerReceiptComponent> comps = receipt.getComponents();
+        if (comps == null || comps.isEmpty()) {
+            return "-";
+        }
+        boolean showSplitAmounts = comps.size() > 1;
+        return comps.stream().map(comp -> {
+            String base = comp.getMethod() == PaymentMethod.ONLINE ? "Online" : "Cash";
+            if (comp.getMethod() == PaymentMethod.ONLINE && comp.getOnlineReference() != null && !comp.getOnlineReference().isBlank()) {
+                base += " (Ref: " + comp.getOnlineReference().trim() + ")";
+            }
+            if (showSplitAmounts) {
+                base += " [Rs. " + formatMoney(comp.getAmount()) + "]";
+            }
+            return base;
+        }).collect(Collectors.joining(", "));
     }
 
     private void addSupplierPartySection(Document document, Supplier supplier, String supplierName, LocalDate date, String supplierInvNum) {

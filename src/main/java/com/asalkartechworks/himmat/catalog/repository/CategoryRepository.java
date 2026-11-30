@@ -24,8 +24,8 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
 
     @Query("SELECT c FROM Category c WHERE " +
            "(:isActive IS NULL OR c.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(c.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<Category> searchCategories(@Param("search") String search,
-                                   @Param("isActive") Boolean isActive,
-                                   Pageable pageable);
+                                    @Param("isActive") Boolean isActive,
+                                    Pageable pageable);
 }

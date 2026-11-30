@@ -31,10 +31,14 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
     @Query("SELECT COUNT(v) > 0 FROM ProductVariant v WHERE v.product.id = :productId AND LOWER(TRIM(v.sizeLabel)) = LOWER(TRIM(:sizeLabel)) AND v.id != :id")
     boolean existsByProductIdAndSizeLabelIgnoreCaseAndIdNot(@Param("productId") Long productId, @Param("sizeLabel") String sizeLabel, @Param("id") Long id);
 
-    @Query("SELECT v FROM ProductVariant v JOIN FETCH v.product p JOIN FETCH p.brand JOIN FETCH p.subcategory sub JOIN FETCH sub.category WHERE " +
+    @Query(value = "SELECT v FROM ProductVariant v JOIN FETCH v.product p JOIN FETCH p.brand JOIN FETCH p.subcategory sub JOIN FETCH sub.category WHERE " +
            "(:productId IS NULL OR v.product.id = :productId) AND " +
            "(:isActive IS NULL OR v.isActive = :isActive) AND " +
-           "(:search IS NULL OR LOWER(v.sku) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(v.sizeLabel) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))")
+           "(cast(:search as string) IS NULL OR LOWER(v.sku) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR LOWER(v.sizeLabel) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR LOWER(p.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))",
+           countQuery = "SELECT COUNT(v) FROM ProductVariant v JOIN v.product p WHERE " +
+           "(:productId IS NULL OR v.product.id = :productId) AND " +
+           "(:isActive IS NULL OR v.isActive = :isActive) AND " +
+           "(cast(:search as string) IS NULL OR LOWER(v.sku) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR LOWER(v.sizeLabel) LIKE LOWER(CONCAT('%', cast(:search as string), '%')) OR LOWER(p.name) LIKE LOWER(CONCAT('%', cast(:search as string), '%')))")
     Page<ProductVariant> searchVariants(@Param("productId") Long productId,
                                        @Param("search") String search,
                                        @Param("isActive") Boolean isActive,

@@ -1,9 +1,12 @@
 package com.asalkartechworks.himmat.billing.dto;
 
 import com.asalkartechworks.himmat.catalog.model.PricingMethod;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
@@ -32,6 +35,9 @@ public class InvoicePreviewLineDto {
     private boolean taxBreakdownAvailable;
     private BigDecimal purchaseCostExclTax;
     private boolean costAvailable;
+    @Getter(onMethod_ = @JsonProperty("isPriceOverridden"))
+    @JsonProperty("isPriceOverridden")
+    @JsonAlias({"priceOverridden", "isPriceOverridden"})
     private boolean isPriceOverridden;
     private String overrideReason;
     private Long variantVersion;

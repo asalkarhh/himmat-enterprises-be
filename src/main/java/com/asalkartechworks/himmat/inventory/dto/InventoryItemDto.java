@@ -1,9 +1,12 @@
 package com.asalkartechworks.himmat.inventory.dto;
 
 import com.asalkartechworks.himmat.catalog.model.PricingMethod;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
@@ -31,9 +34,17 @@ public class InventoryItemDto {
     private BigDecimal fixedPriceInclTax;
     private Integer quantityOnHand;
     private Integer lowStockThreshold;
+    @Getter(onMethod_ = @JsonProperty("isLowStock"))
+    @JsonProperty("isLowStock")
+    @JsonAlias({"lowStock", "isLowStock"})
     private boolean isLowStock;
+
     private boolean openingConfirmed;
     private Long version;
+
+    @Getter(onMethod_ = @JsonProperty("isActive"))
+    @JsonProperty("isActive")
+    @JsonAlias({"active", "isActive"})
     private boolean isActive;
     private Instant updatedAt;
 }
