@@ -63,7 +63,7 @@ app:
   security:
     jwt:
       secret: ${APP_SECURITY_JWT_SECRET:my-super-secret-jwt-key-that-is-at-least-32-characters-long}
-      expiration-seconds: ${APP_SECURITY_JWT_EXPIRATION_SECONDS:1800}
+      expiration-seconds: ${APP_SECURITY_JWT_EXPIRATION_SECONDS:43200}
       issuer: ${APP_SECURITY_JWT_ISSUER:himmat-enterprises}
       audience: ${APP_SECURITY_JWT_AUDIENCE:himmat-app}
     throttle:

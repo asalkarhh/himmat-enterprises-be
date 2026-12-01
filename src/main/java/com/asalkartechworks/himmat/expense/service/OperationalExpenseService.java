@@ -45,11 +45,13 @@ public class OperationalExpenseService {
     private final BusinessClock businessClock;
 
     public ExpenseResponseDto createExpense(String idempotencyKey, Long actorId, CreateExpenseRequest request) {
+        String cleanDesc = request.getDescription() != null ? request.getDescription().trim() : "";
+        String summaryDesc = cleanDesc.isEmpty() ? (request.getCategory() != null ? request.getCategory().name() : "EXPENSE") : cleanDesc;
         return businessTransactionExecutor.executeTransaction(
                 idempotencyKey,
                 actorId,
                 "OPERATIONAL_EXPENSE_CREATE",
-                "Create operational expense: " + request.getDescription(),
+                "Create operational expense: " + summaryDesc,
                 "POST",
                 "/api/v1/expenses",
                 request,
@@ -59,6 +61,15 @@ public class OperationalExpenseService {
     }
 
     private ExpenseResponseDto doCreateExpense(BusinessEvent event, Long actorId, CreateExpenseRequest request) {
+        if (request.getCategory() == null) {
+            throw new AppException("VALIDATION_FAILED", "Expense category is required", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        String cleanDescription = request.getDescription() != null ? request.getDescription().trim() : "";
+        if (request.getCategory() == ExpenseCategory.OTHER && cleanDescription.isEmpty()) {
+            throw new AppException("VALIDATION_FAILED", "Description is required when category is Other", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
         if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new AppException("VALIDATION_FAILED", "Expense amount must be greater than zero", HttpStatus.UNPROCESSABLE_ENTITY);
         }
@@ -93,7 +104,7 @@ public class OperationalExpenseService {
                 .expenseNumber(expenseNumber)
                 .expenseDate(expenseDate)
                 .category(request.getCategory())
-                .description(request.getDescription().trim())
+                .description(cleanDescription)
                 .amount(MoneyPolicy.roundMoney(request.getAmount()))
                 .status(ExpenseStatus.POSTED)
                 .externalReference(request.getExternalReference() != null ? request.getExternalReference().trim() : null)

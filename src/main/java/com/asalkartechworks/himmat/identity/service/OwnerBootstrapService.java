@@ -58,8 +58,8 @@ public class OwnerBootstrapService implements ApplicationRunner {
             return;
         }
 
-        if (bootstrapPassword.length() < 12) {
-            log.error("Bootstrap aborted: bootstrap password must be at least 12 characters long.");
+        if (bootstrapPassword.length() < 8) {
+            log.error("Bootstrap aborted: bootstrap password must be at least 8 characters long.");
             return;
         }
 

@@ -89,8 +89,8 @@ public class AuthService {
             throw new AuthenticationException("Current password is incorrect.");
         }
 
-        if (request.getNewPassword() == null || request.getNewPassword().length() < 12) {
-            throw new ValidationException("New password must be at least 12 characters long.");
+        if (request.getNewPassword() == null || request.getNewPassword().length() < 8) {
+            throw new ValidationException("New password must be at least 8 characters long.");
         }
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));

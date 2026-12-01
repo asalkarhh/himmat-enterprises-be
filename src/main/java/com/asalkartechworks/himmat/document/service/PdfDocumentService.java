@@ -671,7 +671,7 @@ public class PdfDocumentService {
 
         meta.addCell(createCleanCell("Category: " + expense.getCategory(), Element.ALIGN_LEFT, FONT_BODY_BOLD));
         meta.addCell(createCleanCell("Status: " + expense.getStatus(), Element.ALIGN_RIGHT, FONT_BODY_BOLD));
-        meta.addCell(createCleanCell("Description: " + expense.getDescription(), Element.ALIGN_LEFT, FONT_BODY));
+        meta.addCell(createCleanCell("Description: " + (expense.getDescription() != null && !expense.getDescription().isBlank() ? expense.getDescription() : "-"), Element.ALIGN_LEFT, FONT_BODY));
         meta.addCell(createCleanCell("Ext Ref: " + (expense.getExternalReference() != null ? expense.getExternalReference() : "-"), Element.ALIGN_RIGHT, FONT_BODY));
         document.add(meta);
 

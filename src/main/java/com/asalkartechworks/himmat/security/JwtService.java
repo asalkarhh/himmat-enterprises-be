@@ -27,7 +27,7 @@ public class JwtService {
 
     public JwtService(
             @Value("${app.security.jwt.secret:}") String secret,
-            @Value("${app.security.jwt.expiration-seconds:1800}") long expirationSeconds,
+            @Value("${app.security.jwt.expiration-seconds:43200}") long expirationSeconds,
             @Value("${app.security.jwt.issuer:himmat-enterprises}") String issuer,
             @Value("${app.security.jwt.audience:himmat-app}") String audience) {
 
