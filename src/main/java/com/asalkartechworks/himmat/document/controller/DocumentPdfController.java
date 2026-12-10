@@ -1,10 +1,16 @@
 package com.asalkartechworks.himmat.document.controller;
 
+import com.asalkartechworks.himmat.billing.dto.InvoicePreviewRequest;
+import com.asalkartechworks.himmat.billing.dto.InvoicePreviewResponseDto;
 import com.asalkartechworks.himmat.billing.model.InvoiceDisplayFormat;
+import com.asalkartechworks.himmat.billing.service.InvoicePreviewService;
+import com.asalkartechworks.himmat.common.dto.ApiResponse;
+import com.asalkartechworks.himmat.document.service.InvoiceShareTokenService;
 import com.asalkartechworks.himmat.document.service.PdfDocumentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
@@ -15,11 +21,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -29,15 +38,55 @@ import java.time.LocalDate;
 public class DocumentPdfController {
 
     private final PdfDocumentService pdfDocumentService;
+    private final InvoicePreviewService invoicePreviewService;
+    private final InvoiceShareTokenService invoiceShareTokenService;
 
     @GetMapping("/invoices/{invoiceId}/pdf")
-    @PreAuthorize("hasAnyAuthority('SALES:READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('SALES:READ', 'SALES_READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
     @Operation(summary = "Get invoice PDF", description = "Download printable PDF for sales invoice in NORMAL or GST format")
     public ResponseEntity<byte[]> getInvoicePdf(
             @PathVariable Long invoiceId,
             @RequestParam(required = false) InvoiceDisplayFormat format) {
+        String filename = pdfDocumentService.getInvoicePdfFilename(invoiceId);
         byte[] pdf = pdfDocumentService.generateInvoicePdf(invoiceId, format);
-        return createPdfResponse(pdf, "invoice-" + invoiceId + ".pdf");
+        return createPdfResponse(pdf, filename);
+    }
+
+    @PostMapping("/invoices/preview/pdf")
+    @PreAuthorize("hasAnyAuthority('SALES:READ', 'SALES_READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @Operation(summary = "Preview invoice PDF", description = "Generate printable preview PDF before posting an invoice")
+    public ResponseEntity<byte[]> previewInvoicePdf(@Valid @RequestBody InvoicePreviewRequest request) {
+        InvoicePreviewResponseDto preview = invoicePreviewService.previewInvoice(request, true);
+        byte[] pdf = pdfDocumentService.generateInvoicePreviewPdf(preview, request.getInvoiceDate(), request.getNotes());
+        return createPdfResponse(pdf, "invoice-preview.pdf");
+    }
+
+    @PostMapping("/invoices/{invoiceId}/share-link")
+    @PreAuthorize("hasAnyAuthority('SALES:READ', 'SALES_READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @Operation(summary = "Generate invoice PDF share link", description = "Create an HMAC-signed shareable PDF URL for sending directly to customers")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> createInvoiceShareLink(
+            @PathVariable Long invoiceId,
+            @RequestParam(required = false) InvoiceDisplayFormat format) {
+        String filename = pdfDocumentService.getInvoicePdfFilename(invoiceId);
+        InvoiceShareTokenService.ShareTokenData tokenData = invoiceShareTokenService.createToken(invoiceId, format);
+        String sharePath = "/api/v1/public/invoices/" + invoiceId + "/" + filename + "?token=" + tokenData.token();
+        return ResponseEntity.ok(ApiResponse.of(Map.of(
+                "sharePath", sharePath,
+                "filename", filename,
+                "expiresAt", tokenData.expiresAt().toString()
+        )));
+    }
+
+    @GetMapping({"/public/invoices/{invoiceId}/pdf", "/public/invoices/{invoiceId}/{filename:.+\\.pdf}"})
+    @Operation(summary = "Public signed invoice PDF", description = "Serves an invoice PDF using an HMAC-signed share token")
+    public ResponseEntity<byte[]> getPublicSharedInvoicePdf(
+            @PathVariable Long invoiceId,
+            @PathVariable(required = false) String filename,
+            @RequestParam("token") String token) {
+        InvoiceDisplayFormat verifiedFormat = invoiceShareTokenService.verifyToken(invoiceId, token);
+        String resolvedFilename = pdfDocumentService.getInvoicePdfFilename(invoiceId);
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoiceId, verifiedFormat);
+        return createPdfResponse(pdf, resolvedFilename);
     }
 
     @GetMapping("/invoices/{invoiceId}/revisions/{revisionId}/pdf")

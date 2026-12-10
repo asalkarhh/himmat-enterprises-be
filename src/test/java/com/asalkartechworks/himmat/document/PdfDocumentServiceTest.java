@@ -199,6 +199,7 @@ class PdfDocumentServiceTest {
         }
         String normalized = extracted.toString().replaceAll("\\s+", " ");
 
+        assertThat(normalized).contains("Invoice No: INV-00007");
         assertThat(normalized).contains("PARTIALLY PAID");
         assertThat(normalized).contains("Delivery Site: Mahadik Bunglow");
         assertThat(normalized).contains("PAYMENT STATUS & SETTLEMENT SUMMARY");
@@ -361,5 +362,68 @@ class PdfDocumentServiceTest {
         assertThat(normalized).contains("SGST (9%)90.00");
         assertThat(normalized).contains("Less: Extra Discount-30.00");
         assertThat(normalized).contains("Invoice Total (Rs.)1150.00");
+    }
+
+    @Test
+    void generateInvoicePreviewPdf_rendersPreviewBillWithGstAndExtraDiscount() throws Exception {
+        com.asalkartechworks.himmat.billing.dto.InvoicePreviewResponseDto preview =
+                com.asalkartechworks.himmat.billing.dto.InvoicePreviewResponseDto.builder()
+                        .customerId(1L)
+                        .customerName("Saurabh")
+                        .displayFormat(InvoiceDisplayFormat.GST)
+                        .lines(List.of(
+                                com.asalkartechworks.himmat.billing.dto.InvoicePreviewLineDto.builder()
+                                        .productName("5mm")
+                                        .sizeLabel("40mm")
+                                        .hsnCode("3917")
+                                        .gstRatePct(new BigDecimal("18.00"))
+                                        .quantity(10)
+                                        .unitNetPrice(new BigDecimal("414.00"))
+                                        .taxableAmount(new BigDecimal("3508.47"))
+                                        .taxAmount(new BigDecimal("631.53"))
+                                        .lineTotal(new BigDecimal("4140.00"))
+                                        .build()
+                        ))
+                        .totalTaxableAmount(new BigDecimal("3508.47"))
+                        .totalTaxAmount(new BigDecimal("631.53"))
+                        .extraDiscountAmount(new BigDecimal("40.00"))
+                        .totalDiscountAmount(new BigDecimal("400.00"))
+                        .totalPayableAmount(new BigDecimal("4100.00"))
+                        .taxBreakdownAvailable(true)
+                        .build();
+
+        PdfDocumentService pdfDocumentService = new PdfDocumentService(
+                proxyRepo(ShopSettingsRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceLineRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceRevisionRepository.class, Map.of()),
+                proxyRepo(CustomerReturnRepository.class, Map.of()),
+                proxyRepo(CustomerReceiptRepository.class, Map.of()),
+                proxyRepo(ReceiptAllocationRepository.class, Map.of()),
+                proxyRepo(CustomerRefundRepository.class, Map.of()),
+                proxyRepo(PurchaseRepository.class, Map.of()),
+                proxyRepo(PurchaseReturnRepository.class, Map.of()),
+                proxyRepo(SupplierPaymentRepository.class, Map.of()),
+                proxyRepo(SupplierRefundRepository.class, Map.of()),
+                proxyRepo(OperationalExpenseRepository.class, Map.of()),
+                proxyRepo(CustomerRepository.class, Map.of()),
+                proxyRepo(SupplierRepository.class, Map.of()),
+                null,
+                null
+        );
+
+        byte[] pdfBytes = pdfDocumentService.generateInvoicePreviewPdf(preview, LocalDate.of(2026, 12, 10), "Preview note");
+        StringBuilder extracted = new StringBuilder();
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                extracted.append(extractor.getTextFromPage(page)).append('\n');
+            }
+        }
+        String normalized = extracted.toString().replaceAll("\\s+", " ");
+        assertThat(normalized).contains("TAX INVOICE (PREVIEW)");
+        assertThat(normalized).contains("Taxable Subtotal3508.47");
+        assertThat(normalized).contains("Less: Extra Discount-40.00");
+        assertThat(normalized).contains("Invoice Total (Rs.)4100.00");
     }
 }

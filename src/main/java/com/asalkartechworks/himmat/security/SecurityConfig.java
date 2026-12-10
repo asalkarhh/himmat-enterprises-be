@@ -97,6 +97,9 @@ public class SecurityConfig {
                 // Public Authentication Endpoints
                 auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll();
 
+                // Public HMAC-signed Invoice PDF share links (e.g. WhatsApp customer share)
+                auth.requestMatchers(HttpMethod.GET, "/api/v1/public/invoices/**").permitAll();
+
                 // All other /api/v1/** endpoints require authentication by default
                 auth.requestMatchers("/api/v1/**").authenticated();
 

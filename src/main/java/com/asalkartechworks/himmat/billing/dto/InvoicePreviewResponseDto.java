@@ -14,6 +14,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class InvoicePreviewResponseDto {
+    private String estimatedInvoiceNumber;
     private Long customerId;
     private String customerName;
     private Long siteId;

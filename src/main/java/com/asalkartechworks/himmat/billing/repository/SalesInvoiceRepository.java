@@ -26,6 +26,9 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, Long
     @Query(value = "SELECT nextval('seq_invoice_number')", nativeQuery = true)
     Long getNextInvoiceSequence();
 
+    @Query(value = "SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM seq_invoice_number", nativeQuery = true)
+    Long peekNextInvoiceSequence();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT si FROM SalesInvoice si WHERE si.id = :id")
     Optional<SalesInvoice> findByIdWithLock(@Param("id") Long id);

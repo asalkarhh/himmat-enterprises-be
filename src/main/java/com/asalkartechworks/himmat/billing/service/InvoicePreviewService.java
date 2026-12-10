@@ -5,6 +5,7 @@ import com.asalkartechworks.himmat.billing.dto.InvoicePreviewLineDto;
 import com.asalkartechworks.himmat.billing.dto.InvoicePreviewRequest;
 import com.asalkartechworks.himmat.billing.dto.InvoicePreviewResponseDto;
 import com.asalkartechworks.himmat.billing.model.InvoiceDisplayFormat;
+import com.asalkartechworks.himmat.billing.repository.SalesInvoiceRepository;
 import com.asalkartechworks.himmat.catalog.model.ProductVariant;
 import com.asalkartechworks.himmat.catalog.repository.ProductVariantRepository;
 import com.asalkartechworks.himmat.common.errors.ResourceNotFoundException;
@@ -39,6 +40,7 @@ public class InvoicePreviewService {
     private final CustomerSiteRepository customerSiteRepository;
     private final ProductVariantRepository productVariantRepository;
     private final PricingService pricingService;
+    private final SalesInvoiceRepository salesInvoiceRepository;
 
     @Transactional(readOnly = true)
     public InvoicePreviewResponseDto previewInvoice(InvoicePreviewRequest request, boolean canViewProfit) {
@@ -182,7 +184,18 @@ public class InvoicePreviewService {
 
         String fingerprint = generateFingerprint(fingerprintBuilder.toString());
 
+        String estimatedInvoiceNumber = null;
+        try {
+            Long nextSeq = salesInvoiceRepository.peekNextInvoiceSequence();
+            if (nextSeq != null) {
+                estimatedInvoiceNumber = String.format("INV-%05d", nextSeq);
+            }
+        } catch (Exception ex) {
+            log.debug("Could not peek next invoice sequence", ex);
+        }
+
         return InvoicePreviewResponseDto.builder()
+                .estimatedInvoiceNumber(estimatedInvoiceNumber)
                 .customerId(customer.getId())
                 .customerName(customer.getName())
                 .siteId(site != null ? site.getId() : null)

@@ -11,6 +11,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 @Data
@@ -23,6 +24,10 @@ public class InvoicePreviewRequest {
     private Long customerId;
 
     private Long siteId;
+
+    private LocalDate invoiceDate;
+
+    private String notes;
 
     @Builder.Default
     private InvoiceDisplayFormat displayFormat = InvoiceDisplayFormat.NORMAL;
