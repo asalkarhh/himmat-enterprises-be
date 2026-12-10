@@ -21,6 +21,7 @@ public class InvoiceLineDto {
     private Integer lineIndex;
     private String productName;
     private String sku;
+    private String hsnCode;
     private String sizeLabel;
     private PricingMethod pricingMethod;
     private Integer quantity;
@@ -28,6 +29,7 @@ public class InvoiceLineDto {
     private BigDecimal discountPct;
     private String discountSource;
     private BigDecimal unitNetPrice;
+    private BigDecimal unitTaxablePrice;
     private BigDecimal lineTotal;
     private Integer returnedQuantity;
     private Integer remainingReturnableQuantity;

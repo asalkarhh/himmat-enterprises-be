@@ -160,7 +160,9 @@ public class InvoiceService {
                     .variantId(variant.getId())
                     .quantity(lineReq.getQuantity())
                     .unitPriceOverride(lineReq.getUnitPriceOverride())
+                    .priceBasis(lineReq.getPriceBasis())
                     .discountPct(lineReq.getDiscountPct())
+                    .gstRatePct(lineReq.getGstRatePct())
                     .overrideReason(lineReq.getOverrideReason())
                     .build();
 
@@ -217,6 +219,8 @@ public class InvoiceService {
                     .append(pResp.getUnitNetInclusive().toPlainString())
                     .append(":")
                     .append(pResp.getLineTotal().toPlainString())
+                    .append(":")
+                    .append(pResp.getGstRatePct() != null ? pResp.getGstRatePct().toPlainString() : "NONE")
                     .append(";");
 
             lineIdx++;
@@ -234,6 +238,18 @@ public class InvoiceService {
         // 5. Header totals & snapshot
         runningGrossTotal = MoneyPolicy.roundMoney(runningGrossTotal);
         runningTotalPayable = MoneyPolicy.roundMoney(runningTotalPayable);
+        BigDecimal extraDiscount = request.getExtraDiscountAmount() != null
+                ? MoneyPolicy.roundMoney(request.getExtraDiscountAmount())
+                : BigDecimal.ZERO.setScale(MoneyPolicy.MONEY_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
+        if (extraDiscount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new AppException("VALIDATION_FAILED", "Extra discount cannot be negative", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        if (extraDiscount.compareTo(runningTotalPayable) > 0) {
+            throw new AppException("INVALID_EXTRA_DISCOUNT",
+                    "Extra discount (" + extraDiscount + ") cannot exceed bill total (" + runningTotalPayable + ")",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        runningTotalPayable = MoneyPolicy.roundMoney(runningTotalPayable.subtract(extraDiscount));
         BigDecimal totalDiscount = MoneyPolicy.roundMoney(runningGrossTotal.subtract(runningTotalPayable));
 
         BigDecimal totalTaxable = allTaxAvailable ? MoneyPolicy.roundMoney(runningTaxableAmount) : null;
@@ -257,6 +273,7 @@ public class InvoiceService {
                 .siteAddress(site != null ? formatSiteAddress(site) : null)
                 .subtotalExclTax(subtotalExclTax)
                 .totalDiscountAmount(totalDiscount)
+                .extraDiscountAmount(extraDiscount)
                 .totalTaxableAmount(totalTaxable)
                 .totalGstAmount(totalGst)
                 .totalPayableAmount(runningTotalPayable)
@@ -438,20 +455,29 @@ public class InvoiceService {
         long daysOverdue = isOverdue ? ChronoUnit.DAYS.between(invoice.getDueDate(), today) : 0;
 
         List<InvoiceLineDto> lineDtos = invoice.getLines().stream()
-                .map(l -> InvoiceLineDto.builder()
-                        .id(l.getId())
-                        .variantId(l.getVariant().getId())
-                        .lineIndex(l.getLineIndex())
-                        .productName(l.getProductName())
-                        .sku(l.getSku())
-                        .sizeLabel(l.getSizeLabel())
-                        .pricingMethod(l.getPricingMethod())
-                        .quantity(l.getQuantity())
-                        .baseUnitPrice(l.getBaseUnitPrice())
-                        .discountPct(l.getDiscountPct())
-                        .discountSource(l.getDiscountSource())
-                        .unitNetPrice(l.getUnitNetPrice())
-                        .lineTotal(l.getLineTotal())
+                .map(l -> {
+                    BigDecimal unitTaxable = null;
+                    if (l.isTaxBreakdownAvailable() && l.getTaxableAmount() != null && l.getQuantity() != null && l.getQuantity() > 0) {
+                        unitTaxable = MoneyPolicy.roundUnitRate(
+                                l.getTaxableAmount().divide(BigDecimal.valueOf(l.getQuantity()), MoneyPolicy.UNIT_RATE_SCALE, java.math.RoundingMode.HALF_UP)
+                        );
+                    }
+                    return InvoiceLineDto.builder()
+                            .id(l.getId())
+                            .variantId(l.getVariant().getId())
+                            .lineIndex(l.getLineIndex())
+                            .productName(l.getProductName())
+                            .sku(l.getSku())
+                            .hsnCode(l.getVariant() != null ? l.getVariant().getHsnCode() : null)
+                            .sizeLabel(l.getSizeLabel())
+                            .pricingMethod(l.getPricingMethod())
+                            .quantity(l.getQuantity())
+                            .baseUnitPrice(l.getBaseUnitPrice())
+                            .discountPct(l.getDiscountPct())
+                            .discountSource(l.getDiscountSource())
+                            .unitNetPrice(l.getUnitNetPrice())
+                            .unitTaxablePrice(unitTaxable)
+                            .lineTotal(l.getLineTotal())
                         .returnedQuantity(l.getReturnedQuantity() != null ? l.getReturnedQuantity() : 0)
                         .remainingReturnableQuantity(l.getRemainingReturnableQuantity())
                         .isActiveInCurrentRevision(l.isActiveInCurrentRevision())
@@ -463,7 +489,8 @@ public class InvoiceService {
                         .taxBreakdownAvailable(l.isTaxBreakdownAvailable())
                         .purchaseCostExclTax(l.getPurchaseCostExclTax())
                         .costAvailable(l.isCostAvailable())
-                        .build())
+                        .build();
+                })
                 .toList();
 
         List<ReceiptAllocation> allocations = receiptAllocationRepository.findByInvoiceId(invoice.getId());
@@ -497,6 +524,7 @@ public class InvoiceService {
                 .settlementStatus(invoice.getSettlementStatus())
                 .subtotalExclTax(invoice.getSubtotalExclTax())
                 .totalDiscountAmount(invoice.getTotalDiscountAmount())
+                .extraDiscountAmount(invoice.getExtraDiscountAmount() != null ? invoice.getExtraDiscountAmount() : BigDecimal.ZERO)
                 .totalTaxableAmount(invoice.getTotalTaxableAmount())
                 .totalGstAmount(invoice.getTotalGstAmount())
                 .totalPayableAmount(invoice.getTotalPayableAmount())

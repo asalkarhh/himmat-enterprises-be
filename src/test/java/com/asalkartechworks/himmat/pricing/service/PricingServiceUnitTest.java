@@ -11,6 +11,7 @@ import com.asalkartechworks.himmat.pricing.dto.PricingPreviewLineRequest;
 import com.asalkartechworks.himmat.pricing.dto.PricingPreviewLineResponse;
 import com.asalkartechworks.himmat.pricing.dto.PricingPreviewRequest;
 import com.asalkartechworks.himmat.pricing.dto.PricingPreviewResponse;
+import com.asalkartechworks.himmat.purchase.model.PriceBasis;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -357,5 +358,87 @@ class PricingServiceUnitTest {
                 .build();
 
         assertThrows(ValidationException.class, () -> pricingService.calculatePreview(request, true));
+    }
+
+    @Test
+    @DisplayName("Exclusive unit price override applies GST on top of taxable amount")
+    void testGstExclusivePriceOverride() {
+        ProductVariant variant = ProductVariant.builder()
+                .id(109L)
+                .product(testProduct)
+                .sku("ANGLE-VALVE-01")
+                .hsnCode("84818020")
+                .sizeLabel("Standard")
+                .pricingMethod(PricingMethod.MRP_DISCOUNT)
+                .mrpInclTax(new BigDecimal("200.00"))
+                .gstRatePct(new BigDecimal("18.0000"))
+                .isActive(true)
+                .version(1L)
+                .build();
+
+        when(productVariantRepository.findByIdWithHierarchy(109L)).thenReturn(Optional.of(variant));
+
+        PricingPreviewRequest request = PricingPreviewRequest.builder()
+                .lines(List.of(
+                        PricingPreviewLineRequest.builder()
+                                .variantId(109L)
+                                .quantity(10)
+                                .unitPriceOverride(new BigDecimal("100.00"))
+                                .priceBasis(PriceBasis.GST_EXCLUSIVE)
+                                .discountPct(BigDecimal.ZERO)
+                                .build()
+                ))
+                .build();
+
+        PricingPreviewResponse response = pricingService.calculatePreview(request, true);
+        PricingPreviewLineResponse line = response.getLines().get(0);
+
+        assertEquals("84818020", line.getHsnCode());
+        assertEquals(new BigDecimal("1000.00"), line.getTaxableAmount());
+        assertEquals(new BigDecimal("180.00"), line.getTaxAmount());
+        assertEquals(new BigDecimal("1180.00"), line.getLineTotal());
+        assertEquals(new BigDecimal("100.0000"), line.getUnitTaxablePrice());
+        assertEquals(new BigDecimal("1000.00"), response.getTotalTaxableAmount());
+        assertEquals(new BigDecimal("180.00"), response.getTotalTaxAmount());
+    }
+
+    @Test
+    @DisplayName("Explicit GST rate override and FIXED line discount override are applied")
+    void testEditableGstAndDiscountOverride() {
+        ProductVariant variant = ProductVariant.builder()
+                .id(110L)
+                .product(testProduct)
+                .sku("SMLAWISER-01")
+                .sizeLabel("Small")
+                .pricingMethod(PricingMethod.FIXED)
+                .fixedPriceInclTax(new BigDecimal("100.00"))
+                .gstRatePct(null)
+                .isActive(true)
+                .version(1L)
+                .build();
+
+        when(productVariantRepository.findByIdWithHierarchy(110L)).thenReturn(Optional.of(variant));
+
+        PricingPreviewRequest request = PricingPreviewRequest.builder()
+                .lines(List.of(
+                        PricingPreviewLineRequest.builder()
+                                .variantId(110L)
+                                .quantity(2)
+                                .discountPct(new BigDecimal("10.0000"))
+                                .gstRatePct(new BigDecimal("18.0000"))
+                                .build()
+                ))
+                .build();
+
+        PricingPreviewResponse response = pricingService.calculatePreview(request, true);
+        PricingPreviewLineResponse line = response.getLines().get(0);
+
+        assertTrue(line.isTaxBreakdownAvailable());
+        assertEquals(new BigDecimal("10.0000"), line.getDiscountPct());
+        assertEquals("EXPLICIT_LINE_OVERRIDE", line.getDiscountSource());
+        assertEquals(new BigDecimal("18.0000"), line.getGstRatePct());
+        assertEquals(new BigDecimal("180.00"), line.getLineTotal());
+        assertEquals(new BigDecimal("152.54"), line.getTaxableAmount());
+        assertEquals(new BigDecimal("27.46"), line.getTaxAmount());
     }
 }

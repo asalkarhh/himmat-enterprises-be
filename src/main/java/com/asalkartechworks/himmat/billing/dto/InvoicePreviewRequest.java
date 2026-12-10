@@ -2,6 +2,7 @@ package com.asalkartechworks.himmat.billing.dto;
 
 import com.asalkartechworks.himmat.billing.model.InvoiceDisplayFormat;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -9,6 +10,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Data
@@ -24,6 +26,9 @@ public class InvoicePreviewRequest {
 
     @Builder.Default
     private InvoiceDisplayFormat displayFormat = InvoiceDisplayFormat.NORMAL;
+
+    @DecimalMin(value = "0.00", message = "extraDiscountAmount cannot be negative")
+    private BigDecimal extraDiscountAmount;
 
     @NotEmpty(message = "Preview must contain at least one line")
     @Valid

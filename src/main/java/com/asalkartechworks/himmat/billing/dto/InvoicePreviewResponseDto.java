@@ -22,6 +22,7 @@ public class InvoicePreviewResponseDto {
     private List<InvoicePreviewLineDto> lines;
     private BigDecimal grossTotal;
     private BigDecimal totalDiscountAmount;
+    private BigDecimal extraDiscountAmount;
     private BigDecimal totalTaxableAmount;
     private BigDecimal totalTaxAmount;
     private BigDecimal totalPayableAmount;

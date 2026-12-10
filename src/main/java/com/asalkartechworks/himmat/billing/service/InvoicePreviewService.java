@@ -89,7 +89,9 @@ public class InvoicePreviewService {
                     .variantId(variant.getId())
                     .quantity(lineReq.getQuantity())
                     .unitPriceOverride(lineReq.getUnitPriceOverride())
+                    .priceBasis(lineReq.getPriceBasis())
                     .discountPct(lineReq.getDiscountPct())
+                    .gstRatePct(lineReq.getGstRatePct())
                     .overrideReason(lineReq.getOverrideReason())
                     .build();
 
@@ -112,13 +114,16 @@ public class InvoicePreviewService {
                     .variantId(variant.getId())
                     .productName(variant.getProduct() != null ? variant.getProduct().getName() : "Unknown")
                     .sku(variant.getSku())
+                    .hsnCode(pResp.getHsnCode())
                     .sizeLabel(variant.getSizeLabel())
                     .pricingMethod(variant.getPricingMethod())
                     .quantity(lineReq.getQuantity())
                     .baseUnitPrice(pResp.getBaseInclusivePrice())
+                    .baseTaxablePrice(pResp.getBaseTaxablePrice())
                     .discountPct(pResp.getDiscountPct())
                     .discountSource(pResp.getDiscountSource())
                     .unitNetPrice(pResp.getUnitNetInclusive())
+                    .unitTaxablePrice(pResp.getUnitTaxablePrice())
                     .lineTotal(pResp.getLineTotal())
                     .isPriceOverridden(isOverridden)
                     .overrideReason(lineReq.getOverrideReason())
@@ -141,11 +146,23 @@ public class InvoicePreviewService {
                     .append(pResp.getUnitNetInclusive().toPlainString())
                     .append(":")
                     .append(pResp.getLineTotal().toPlainString())
+                    .append(":")
+                    .append(pResp.getGstRatePct() != null ? pResp.getGstRatePct().toPlainString() : "NONE")
                     .append(";");
         }
 
         grossTotal = MoneyPolicy.roundMoney(grossTotal);
         totalPayableAmount = MoneyPolicy.roundMoney(totalPayableAmount);
+        BigDecimal extraDiscount = request.getExtraDiscountAmount() != null
+                ? MoneyPolicy.roundMoney(request.getExtraDiscountAmount())
+                : BigDecimal.ZERO.setScale(MoneyPolicy.MONEY_SCALE, MoneyPolicy.DEFAULT_ROUNDING);
+        if (extraDiscount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ValidationException("Extra discount cannot be negative.");
+        }
+        if (extraDiscount.compareTo(totalPayableAmount) > 0) {
+            throw new ValidationException("Extra discount (" + extraDiscount + ") cannot exceed bill total (" + totalPayableAmount + ").");
+        }
+        totalPayableAmount = MoneyPolicy.roundMoney(totalPayableAmount.subtract(extraDiscount));
         BigDecimal totalDiscountAmount = MoneyPolicy.roundMoney(grossTotal.subtract(totalPayableAmount));
 
         if (!allTaxAvailable) {
@@ -174,6 +191,7 @@ public class InvoicePreviewService {
                 .lines(previewLines)
                 .grossTotal(grossTotal)
                 .totalDiscountAmount(totalDiscountAmount)
+                .extraDiscountAmount(extraDiscount)
                 .totalTaxableAmount(totalTaxableAmount)
                 .totalTaxAmount(totalTaxAmount)
                 .totalPayableAmount(totalPayableAmount)

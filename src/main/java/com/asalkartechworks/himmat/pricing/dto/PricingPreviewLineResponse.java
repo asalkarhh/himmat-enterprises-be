@@ -20,14 +20,17 @@ public class PricingPreviewLineResponse {
 
     private Long variantId;
     private String sku;
+    private String hsnCode;
     private String productName;
     private String sizeLabel;
     private PricingMethod pricingMethod;
     private Integer quantity;
     private BigDecimal baseInclusivePrice;
+    private BigDecimal baseTaxablePrice;
     private BigDecimal discountPct;
     private String discountSource;
     private BigDecimal unitNetInclusive;
+    private BigDecimal unitTaxablePrice;
     private BigDecimal lineTotal;
     private BigDecimal gstRatePct;
     private BigDecimal taxableAmount;

@@ -267,4 +267,99 @@ class PdfDocumentServiceTest {
         assertThat(normalized).contains("No payments or advance credit allocations recorded on this invoice yet.");
         assertThat(normalized).doesNotContain("RETURNS & CREDIT NOTES APPLIED");
     }
+
+    @Test
+    void generateInvoicePdf_gstFormatMatchesReferenceTaxInvoiceLayout() throws Exception {
+        Customer customer = Customer.builder()
+                .id(1L)
+                .name("Himmat Enterprises, Vita")
+                .gstin("27BILPK5306H1Z7")
+                .build();
+
+        SalesInvoice invoice = SalesInvoice.builder()
+                .id(9L)
+                .invoiceNumber("INV-00009")
+                .customer(customer)
+                .customerName("Himmat Enterprises, Vita")
+                .customerGstin("27BILPK5306H1Z7")
+                .invoiceDate(LocalDate.of(2026, 11, 25))
+                .dueDate(LocalDate.of(2026, 12, 25))
+                .displayFormat(InvoiceDisplayFormat.GST)
+                .status(InvoiceStatus.POSTED)
+                .settlementStatus(SettlementStatus.UNPAID)
+                .totalTaxableAmount(new BigDecimal("1000.00"))
+                .totalGstAmount(new BigDecimal("180.00"))
+                .extraDiscountAmount(new BigDecimal("30.00"))
+                .totalDiscountAmount(new BigDecimal("30.00"))
+                .totalPayableAmount(new BigDecimal("1150.00"))
+                .originalPayableAmount(new BigDecimal("1150.00"))
+                .totalReturnedAmount(BigDecimal.ZERO)
+                .totalAllocatedAmount(BigDecimal.ZERO)
+                .taxBreakdownAvailable(true)
+                .build();
+
+        com.asalkartechworks.himmat.catalog.model.ProductVariant variant =
+                com.asalkartechworks.himmat.catalog.model.ProductVariant.builder()
+                        .id(50L)
+                        .hsnCode("84818020")
+                        .build();
+
+        SalesInvoiceLine line = SalesInvoiceLine.builder()
+                .id(11L)
+                .invoice(invoice)
+                .variant(variant)
+                .productName("Angle Valve")
+                .sizeLabel("Standard")
+                .quantity(10)
+                .unitNetPrice(new BigDecimal("118.00"))
+                .gstRatePct(new BigDecimal("18.00"))
+                .taxableAmount(new BigDecimal("1000.00"))
+                .taxAmount(new BigDecimal("180.00"))
+                .lineTotal(new BigDecimal("1180.00"))
+                .taxBreakdownAvailable(true)
+                .isActiveInCurrentRevision(true)
+                .build();
+
+        PdfDocumentService pdfDocumentService = new PdfDocumentService(
+                proxyRepo(ShopSettingsRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceRepository.class, Map.of("findById", () -> Optional.of(invoice))),
+                proxyRepo(SalesInvoiceLineRepository.class, Map.of("findByInvoiceId", () -> List.of(line))),
+                proxyRepo(SalesInvoiceRevisionRepository.class, Map.of()),
+                proxyRepo(CustomerReturnRepository.class, Map.of()),
+                proxyRepo(CustomerReceiptRepository.class, Map.of()),
+                proxyRepo(ReceiptAllocationRepository.class, Map.of()),
+                proxyRepo(CustomerRefundRepository.class, Map.of()),
+                proxyRepo(PurchaseRepository.class, Map.of()),
+                proxyRepo(PurchaseReturnRepository.class, Map.of()),
+                proxyRepo(SupplierPaymentRepository.class, Map.of()),
+                proxyRepo(SupplierRefundRepository.class, Map.of()),
+                proxyRepo(OperationalExpenseRepository.class, Map.of()),
+                proxyRepo(CustomerRepository.class, Map.of()),
+                proxyRepo(SupplierRepository.class, Map.of()),
+                null,
+                null
+        );
+
+        byte[] pdfBytes = pdfDocumentService.generateInvoicePdf(9L, InvoiceDisplayFormat.GST);
+        StringBuilder extracted = new StringBuilder();
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                extracted.append(extractor.getTextFromPage(page)).append('\n');
+            }
+        }
+        String normalized = extracted.toString().replaceAll("\\s+", " ");
+
+        assertThat(normalized).contains("TAX INVOICE");
+        assertThat(normalized).contains("Buyer (Bill to)");
+        assertThat(normalized).contains("Consignee (Ship to)");
+        assertThat(normalized).contains("HSN/SAC");
+        assertThat(normalized).contains("84818020");
+        assertThat(normalized).contains("18 %");
+        assertThat(normalized).contains("Taxable Subtotal1000.00");
+        assertThat(normalized).contains("CGST (9%)90.00");
+        assertThat(normalized).contains("SGST (9%)90.00");
+        assertThat(normalized).contains("Less: Extra Discount-30.00");
+        assertThat(normalized).contains("Invoice Total (Rs.)1150.00");
+    }
 }

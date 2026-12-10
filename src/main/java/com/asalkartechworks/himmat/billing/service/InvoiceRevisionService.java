@@ -248,7 +248,8 @@ public class InvoiceRevisionService {
             }
         }
 
-        newRunningPayable = MoneyPolicy.roundMoney(newRunningPayable);
+        BigDecimal existingExtraDiscount = invoice.getExtraDiscountAmount() != null ? invoice.getExtraDiscountAmount() : BigDecimal.ZERO;
+        newRunningPayable = MoneyPolicy.roundMoney(newRunningPayable.subtract(existingExtraDiscount).max(BigDecimal.ZERO));
         BigDecimal deltaPayable = MoneyPolicy.roundMoney(newRunningPayable.subtract(invoice.getTotalPayableAmount()));
 
         BigDecimal effectiveNewPayable = newRunningPayable.subtract(invoice.getTotalReturnedAmount()).max(BigDecimal.ZERO);
@@ -613,7 +614,8 @@ public class InvoiceRevisionService {
 
         // 6. Header totals & delta calculations
         runningGrossTotal = MoneyPolicy.roundMoney(runningGrossTotal);
-        BigDecimal newTotalPayable = MoneyPolicy.roundMoney(runningTotalPayable);
+        BigDecimal existingExtraDiscount = invoice.getExtraDiscountAmount() != null ? invoice.getExtraDiscountAmount() : BigDecimal.ZERO;
+        BigDecimal newTotalPayable = MoneyPolicy.roundMoney(runningTotalPayable.subtract(existingExtraDiscount).max(BigDecimal.ZERO));
         BigDecimal newTotalDiscount = MoneyPolicy.roundMoney(runningGrossTotal.subtract(newTotalPayable));
         BigDecimal newTotalTaxable = allTaxAvailable ? MoneyPolicy.roundMoney(runningTaxableAmount) : null;
         BigDecimal newTotalGst = allTaxAvailable ? MoneyPolicy.roundMoney(runningTaxAmount) : null;

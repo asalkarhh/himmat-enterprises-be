@@ -42,6 +42,9 @@ public class CreateInvoiceRequest {
     @Valid
     private List<PaymentComponentDto> receiptComponents;
 
+    @DecimalMin(value = "0.00", message = "extraDiscountAmount cannot be negative")
+    private BigDecimal extraDiscountAmount;
+
     @DecimalMin(value = "0.01", message = "applyAdvanceAmount must be greater than 0")
     private BigDecimal applyAdvanceAmount;
 }

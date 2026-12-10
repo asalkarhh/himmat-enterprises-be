@@ -128,35 +128,83 @@ public class PdfDocumentService {
         document.open();
 
         addHeaderSection(document, settings, isGst ? "TAX INVOICE" : "INVOICE", invoice.getInvoiceNumber(), invoice.getInvoiceDate());
-        addInvoicePartySection(document, invoice);
+        if (isGst) {
+            addGstInvoicePartySection(document, invoice);
+        } else {
+            addInvoicePartySection(document, invoice);
+        }
 
         // Line items table
         if (isGst) {
-            float[] widths = {1.5f, 5f, 2f, 1.5f, 2.5f, 2f, 2.5f};
+            float[] widths = {1.0f, 4.4f, 1.8f, 1.3f, 1.5f, 1.8f, 0.9f, 2.3f};
             PdfPTable table = createTable(widths);
-            addHeaderCell(table, "#");
-            addHeaderCell(table, "Item Description");
-            addHeaderCell(table, "Size");
-            addHeaderCell(table, "Qty");
-            addHeaderCell(table, "Taxable");
-            addHeaderCell(table, "GST");
-            addHeaderCell(table, "Total (Rs.)");
+            addHeaderCell(table, "Sl");
+            addHeaderCell(table, "Description of Goods");
+            addHeaderCell(table, "HSN/SAC");
+            addHeaderCell(table, "GST Rate");
+            addHeaderCell(table, "Quantity");
+            addHeaderCell(table, "Rate");
+            addHeaderCell(table, "per");
+            addHeaderCell(table, "Amount");
 
             int idx = 1;
+            BigDecimal computedTaxableSum = BigDecimal.ZERO;
+            BigDecimal computedGstSum = BigDecimal.ZERO;
+            java.util.Set<BigDecimal> distinctRates = new java.util.HashSet<>();
+
             for (SalesInvoiceLine line : lines) {
                 if (!line.isActiveInCurrentRevision() || line.getQuantity() == 0) continue;
+                String desc = line.getProductName();
+                if (line.getSizeLabel() != null && !line.getSizeLabel().isBlank()) {
+                    desc = desc + " (" + line.getSizeLabel() + ")";
+                }
+                String hsn = (line.getVariant() != null && line.getVariant().getHsnCode() != null && !line.getVariant().getHsnCode().isBlank())
+                        ? line.getVariant().getHsnCode()
+                        : "-";
+                String gstRateLabel = line.getGstRatePct() != null
+                        ? line.getGstRatePct().stripTrailingZeros().toPlainString() + " %"
+                        : "-";
+                if (line.getGstRatePct() != null) {
+                    distinctRates.add(line.getGstRatePct().stripTrailingZeros());
+                }
+
+                BigDecimal lineTaxable = line.getTaxableAmount() != null ? line.getTaxableAmount() : line.getLineTotal();
+                BigDecimal lineTax = line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO;
+                computedTaxableSum = computedTaxableSum.add(lineTaxable);
+                computedGstSum = computedGstSum.add(lineTax);
+
+                BigDecimal exclUnitRate = (line.getQuantity() != null && line.getQuantity() > 0)
+                        ? lineTaxable.divide(BigDecimal.valueOf(line.getQuantity()), 2, java.math.RoundingMode.HALF_UP)
+                        : line.getUnitNetPrice();
+
                 addCell(table, String.valueOf(idx++), Element.ALIGN_CENTER);
-                addCell(table, line.getProductName(), Element.ALIGN_LEFT);
-                addCell(table, line.getSizeLabel(), Element.ALIGN_LEFT);
-                addCell(table, String.valueOf(line.getQuantity()), Element.ALIGN_CENTER);
-                addCell(table, formatMoney(line.getTaxableAmount() != null ? line.getTaxableAmount() : line.getLineTotal()), Element.ALIGN_RIGHT);
-                addCell(table, formatMoney(line.getTaxAmount() != null ? line.getTaxAmount() : BigDecimal.ZERO), Element.ALIGN_RIGHT);
-                addCell(table, formatMoney(line.getLineTotal()), Element.ALIGN_RIGHT);
+                addCell(table, desc, Element.ALIGN_LEFT);
+                addCell(table, hsn, Element.ALIGN_CENTER);
+                addCell(table, gstRateLabel, Element.ALIGN_CENTER);
+                addCell(table, line.getQuantity() + " PCS", Element.ALIGN_RIGHT);
+                addCell(table, formatMoney(exclUnitRate), Element.ALIGN_RIGHT);
+                addCell(table, "PCS", Element.ALIGN_CENTER);
+                addCell(table, formatMoney(lineTaxable), Element.ALIGN_RIGHT);
             }
 
-            addSummaryRow(table, "Total Taxable Amount", formatMoney(invoice.getTotalTaxableAmount()), 6);
-            addSummaryRow(table, "Total GST Amount", formatMoney(invoice.getTotalGstAmount()), 6);
-            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(invoice.getTotalPayableAmount()), 6);
+            BigDecimal totalTaxable = invoice.getTotalTaxableAmount() != null ? invoice.getTotalTaxableAmount() : computedTaxableSum;
+            BigDecimal totalGst = invoice.getTotalGstAmount() != null ? invoice.getTotalGstAmount() : computedGstSum;
+            BigDecimal cgst = totalGst.divide(BigDecimal.valueOf(2), 2, java.math.RoundingMode.HALF_UP);
+            BigDecimal sgst = totalGst.subtract(cgst);
+
+            String halfRateSuffix = "";
+            if (distinctRates.size() == 1) {
+                BigDecimal singleHalf = distinctRates.iterator().next().divide(BigDecimal.valueOf(2), 2, java.math.RoundingMode.HALF_UP).stripTrailingZeros();
+                halfRateSuffix = " (" + singleHalf.toPlainString() + "%)";
+            }
+
+            addSummaryRow(table, "Taxable Subtotal", formatMoney(totalTaxable), 7);
+            addSummaryRow(table, "CGST" + halfRateSuffix, formatMoney(cgst), 7);
+            addSummaryRow(table, "SGST" + halfRateSuffix, formatMoney(sgst), 7);
+            if (invoice.getExtraDiscountAmount() != null && invoice.getExtraDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
+                addSummaryRow(table, "Less: Extra Discount", "-" + formatMoney(invoice.getExtraDiscountAmount()), 7);
+            }
+            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(invoice.getTotalPayableAmount()), 7);
             document.add(table);
         } else {
             float[] widths = {1.5f, 6.5f, 2.5f, 1.5f, 2.5f, 2.5f};
@@ -179,8 +227,14 @@ public class PdfDocumentService {
                 addCell(table, formatMoney(line.getLineTotal()), Element.ALIGN_RIGHT);
             }
 
-            if (invoice.getTotalDiscountAmount() != null && invoice.getTotalDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
-                addSummaryRow(table, "Total Discount", "-" + formatMoney(invoice.getTotalDiscountAmount()), 5);
+            BigDecimal extraDisc = invoice.getExtraDiscountAmount() != null ? invoice.getExtraDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal totalDisc = invoice.getTotalDiscountAmount() != null ? invoice.getTotalDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal itemDisc = totalDisc.subtract(extraDisc).max(BigDecimal.ZERO);
+            if (itemDisc.compareTo(BigDecimal.ZERO) > 0) {
+                addSummaryRow(table, extraDisc.compareTo(BigDecimal.ZERO) > 0 ? "Item Discount" : "Total Discount", "-" + formatMoney(itemDisc), 5);
+            }
+            if (extraDisc.compareTo(BigDecimal.ZERO) > 0) {
+                addSummaryRow(table, "Extra Discount", "-" + formatMoney(extraDisc), 5);
             }
             addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(invoice.getTotalPayableAmount()), 5);
             document.add(table);
@@ -716,14 +770,17 @@ public class PdfDocumentService {
         String shopName = settings != null && settings.getName() != null ? settings.getName() : "Himmat Enterprises";
         String shopAddress = settings != null && settings.getAddress() != null ? settings.getAddress() : "";
         String shopPhone = settings != null && settings.getPhone() != null ? "Phone: " + settings.getPhone() : "";
-        String shopGstin = settings != null && settings.getGstin() != null ? "GSTIN: " + settings.getGstin() : "";
+        String shopEmail = settings != null && settings.getEmail() != null && !settings.getEmail().isBlank() ? "Email: " + settings.getEmail() : "";
+        String shopGstin = settings != null && settings.getGstin() != null ? "GSTIN/UIN: " + settings.getGstin() : "";
+        String shopState = settings != null && settings.getStateCode() != null && !settings.getStateCode().isBlank() ? "State Code: " + settings.getStateCode() : "";
 
         PdfPCell leftCell = new PdfPCell();
         leftCell.setBorder(PdfPCell.NO_BORDER);
         leftCell.addElement(new Paragraph(shopName, FONT_SHOP_NAME));
         if (!shopAddress.isBlank()) leftCell.addElement(new Paragraph(shopAddress, FONT_MUTED));
         if (!shopPhone.isBlank()) leftCell.addElement(new Paragraph(shopPhone, FONT_MUTED));
-        if (!shopGstin.isBlank()) leftCell.addElement(new Paragraph(shopGstin, FONT_MUTED));
+        if (!shopEmail.isBlank()) leftCell.addElement(new Paragraph(shopEmail, FONT_MUTED));
+        if (!shopGstin.isBlank()) leftCell.addElement(new Paragraph(shopGstin + (shopState.isBlank() ? "" : "   |   " + shopState), FONT_MUTED));
         table.addCell(leftCell);
 
         PdfPCell rightCell = new PdfPCell();
@@ -838,6 +895,63 @@ public class PdfDocumentService {
         right.addElement(outPara);
 
         table.addCell(right);
+        document.add(table);
+    }
+
+    private void addGstInvoicePartySection(Document document, SalesInvoice invoice) {
+        PdfPTable table = new PdfPTable(2);
+        table.setWidthPercentage(100);
+        table.setSpacingAfter(12);
+
+        Customer customer = invoice.getCustomer();
+        String buyerName = invoice.getCustomerName() != null ? invoice.getCustomerName() : (customer != null ? customer.getName() : "-");
+        String buyerPhone = invoice.getCustomerPhone() != null && !invoice.getCustomerPhone().isBlank()
+                ? invoice.getCustomerPhone()
+                : (customer != null ? customer.getPhone() : null);
+        String buyerGstin = invoice.getCustomerGstin() != null && !invoice.getCustomerGstin().isBlank()
+                ? invoice.getCustomerGstin()
+                : (customer != null ? customer.getGstin() : null);
+        String buyerAddr = invoice.getCustomerAddress();
+
+        PdfPCell billTo = new PdfPCell();
+        billTo.setPadding(6);
+        billTo.setBorderColor(Color.LIGHT_GRAY);
+        billTo.addElement(new Paragraph("Buyer (Bill to)", FONT_HEADER));
+        billTo.addElement(new Paragraph(buyerName, FONT_BODY_BOLD));
+        if (buyerAddr != null && !buyerAddr.isBlank()) {
+            billTo.addElement(new Paragraph(buyerAddr, FONT_BODY));
+        }
+        if (buyerPhone != null && !buyerPhone.isBlank()) {
+            billTo.addElement(new Paragraph("Phone: " + buyerPhone, FONT_BODY));
+        }
+        if (buyerGstin != null && !buyerGstin.isBlank()) {
+            billTo.addElement(new Paragraph("GSTIN/UIN: " + buyerGstin, FONT_BODY));
+        }
+        table.addCell(billTo);
+
+        PdfPCell shipTo = new PdfPCell();
+        shipTo.setPadding(6);
+        shipTo.setBorderColor(Color.LIGHT_GRAY);
+        shipTo.addElement(new Paragraph("Consignee (Ship to)", FONT_HEADER));
+        if (invoice.getSiteName() != null && !invoice.getSiteName().isBlank()) {
+            shipTo.addElement(new Paragraph(buyerName + " - " + invoice.getSiteName(), FONT_BODY_BOLD));
+            if (invoice.getSiteAddress() != null && !invoice.getSiteAddress().isBlank()) {
+                shipTo.addElement(new Paragraph(invoice.getSiteAddress(), FONT_BODY));
+            }
+        } else {
+            shipTo.addElement(new Paragraph(buyerName, FONT_BODY_BOLD));
+            if (buyerAddr != null && !buyerAddr.isBlank()) {
+                shipTo.addElement(new Paragraph(buyerAddr, FONT_BODY));
+            }
+        }
+        if (buyerGstin != null && !buyerGstin.isBlank()) {
+            shipTo.addElement(new Paragraph("GSTIN/UIN: " + buyerGstin, FONT_BODY));
+        }
+        if (invoice.getDueDate() != null) {
+            shipTo.addElement(new Paragraph("Due Date: " + invoice.getDueDate().format(DATE_FMT), FONT_MUTED));
+        }
+        table.addCell(shipTo);
+
         document.add(table);
     }
 

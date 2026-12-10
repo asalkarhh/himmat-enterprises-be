@@ -100,6 +100,10 @@ public class SalesInvoice {
     @Column(name = "total_discount_amount", nullable = false, precision = 18, scale = 2)
     private BigDecimal totalDiscountAmount = BigDecimal.ZERO;
 
+    @Builder.Default
+    @Column(name = "extra_discount_amount", nullable = false, precision = 18, scale = 2)
+    private BigDecimal extraDiscountAmount = BigDecimal.ZERO;
+
     @Column(name = "total_taxable_amount", precision = 18, scale = 2)
     private BigDecimal totalTaxableAmount;
 

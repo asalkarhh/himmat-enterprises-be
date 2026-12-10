@@ -35,6 +35,7 @@ public class InvoiceResponseDto {
     private SettlementStatus settlementStatus;
     private BigDecimal subtotalExclTax;
     private BigDecimal totalDiscountAmount;
+    private BigDecimal extraDiscountAmount;
     private BigDecimal totalTaxableAmount;
     private BigDecimal totalGstAmount;
     private BigDecimal totalPayableAmount;

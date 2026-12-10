@@ -1,5 +1,6 @@
 package com.asalkartechworks.himmat.pricing.dto;
 
+import com.asalkartechworks.himmat.purchase.model.PriceBasis;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
@@ -27,9 +28,15 @@ public class PricingPreviewLineRequest {
     @DecimalMin(value = "0.00", message = "Unit price override must be non-negative")
     private BigDecimal unitPriceOverride;
 
+    private PriceBasis priceBasis;
+
     @DecimalMin(value = "0.0000", message = "Discount percentage must be at least 0")
     @DecimalMax(value = "100.0000", message = "Discount percentage must not exceed 100")
     private BigDecimal discountPct;
+
+    @DecimalMin(value = "0.0000", message = "GST percentage must be at least 0")
+    @DecimalMax(value = "100.0000", message = "GST percentage must not exceed 100")
+    private BigDecimal gstRatePct;
 
     private String overrideReason;
 }
