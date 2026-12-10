@@ -31,6 +31,9 @@ public class CreateInvoiceRequest {
     @Builder.Default
     private InvoiceDisplayFormat displayFormat = InvoiceDisplayFormat.NORMAL;
 
+    @Builder.Default
+    private boolean asQuotation = false;
+
     private String notes;
 
     @NotEmpty(message = "Invoice must contain at least one line")

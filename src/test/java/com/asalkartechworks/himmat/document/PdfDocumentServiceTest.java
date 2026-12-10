@@ -426,4 +426,153 @@ class PdfDocumentServiceTest {
         assertThat(normalized).contains("Less: Extra Discount-40.00");
         assertThat(normalized).contains("Invoice Total (Rs.)4100.00");
     }
+
+    @Test
+    void generateQuotationPdf_usesQuotationHeaderAndOmitsSettlementDue() throws Exception {
+        Customer customer = Customer.builder().id(1L).name("Builder Test").phone("9876543210").build();
+        SalesInvoice quotation = SalesInvoice.builder()
+                .id(8L)
+                .invoiceNumber("Q-00008")
+                .customer(customer)
+                .customerName("Builder Test")
+                .customerPhone("9876543210")
+                .invoiceDate(LocalDate.of(2026, 12, 10))
+                .dueDate(LocalDate.of(2027, 1, 9))
+                .displayFormat(InvoiceDisplayFormat.NORMAL)
+                .status(InvoiceStatus.QUOTATION)
+                .settlementStatus(SettlementStatus.UNPAID)
+                .totalDiscountAmount(BigDecimal.ZERO)
+                .totalPayableAmount(new BigDecimal("2500.00"))
+                .originalPayableAmount(new BigDecimal("2500.00"))
+                .totalAllocatedAmount(BigDecimal.ZERO)
+                .build();
+        SalesInvoiceLine line = SalesInvoiceLine.builder()
+                .id(12L)
+                .invoice(quotation)
+                .productName("2.5mm")
+                .sizeLabel("round")
+                .quantity(5)
+                .unitNetPrice(new BigDecimal("500.00"))
+                .lineTotal(new BigDecimal("2500.00"))
+                .isActiveInCurrentRevision(true)
+                .build();
+
+        PdfDocumentService pdfDocumentService = new PdfDocumentService(
+                proxyRepo(ShopSettingsRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceRepository.class, Map.of("findById", () -> Optional.of(quotation))),
+                proxyRepo(SalesInvoiceLineRepository.class, Map.of("findByInvoiceId", () -> List.of(line))),
+                proxyRepo(SalesInvoiceRevisionRepository.class, Map.of()),
+                proxyRepo(CustomerReturnRepository.class, Map.of()),
+                proxyRepo(CustomerReceiptRepository.class, Map.of()),
+                proxyRepo(ReceiptAllocationRepository.class, Map.of()),
+                proxyRepo(CustomerRefundRepository.class, Map.of()),
+                proxyRepo(PurchaseRepository.class, Map.of()),
+                proxyRepo(PurchaseReturnRepository.class, Map.of()),
+                proxyRepo(SupplierPaymentRepository.class, Map.of()),
+                proxyRepo(SupplierRefundRepository.class, Map.of()),
+                proxyRepo(OperationalExpenseRepository.class, Map.of()),
+                proxyRepo(CustomerRepository.class, Map.of()),
+                proxyRepo(SupplierRepository.class, Map.of()),
+                null,
+                null
+        );
+
+        byte[] pdfBytes = pdfDocumentService.generateInvoicePdf(8L, InvoiceDisplayFormat.NORMAL);
+        StringBuilder extracted = new StringBuilder();
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                extracted.append(extractor.getTextFromPage(page)).append('\n');
+            }
+        }
+        String normalized = extracted.toString().replaceAll("\\s+", " ");
+        assertThat(normalized).contains("QUOTATION");
+        assertThat(normalized).contains("Quotation No: Q-00008");
+        assertThat(normalized).contains("Status: QUOTATION (Estimate)");
+        assertThat(normalized).doesNotContain("Balance Due:");
+        assertThat(normalized).doesNotContain("PAYMENT STATUS & SETTLEMENT SUMMARY");
+        assertThat(normalized).doesNotContain("Continue to page number");
+    }
+
+    @Test
+    void generateInvoicePdf_multiPagePlacesContinuationAtBottomAndTotalsAndPaymentAtEndOnly() throws Exception {
+        Customer customer = Customer.builder().id(1L).name("Contractor Corp").phone("9876543210").build();
+        SalesInvoice invoice = SalesInvoice.builder()
+                .id(99L)
+                .invoiceNumber("INV-00099")
+                .customer(customer)
+                .customerName("Contractor Corp")
+                .customerPhone("9876543210")
+                .invoiceDate(LocalDate.of(2026, 12, 10))
+                .dueDate(LocalDate.of(2027, 1, 9))
+                .displayFormat(InvoiceDisplayFormat.GST)
+                .status(InvoiceStatus.POSTED)
+                .settlementStatus(SettlementStatus.UNPAID)
+                .totalTaxableAmount(new BigDecimal("40000.00"))
+                .totalGstAmount(new BigDecimal("7200.00"))
+                .totalDiscountAmount(BigDecimal.ZERO)
+                .totalPayableAmount(new BigDecimal("47200.00"))
+                .originalPayableAmount(new BigDecimal("47200.00"))
+                .totalAllocatedAmount(BigDecimal.ZERO)
+                .build();
+
+        List<SalesInvoiceLine> manyLines = new java.util.ArrayList<>();
+        for (int i = 1; i <= 45; i++) {
+            manyLines.add(SalesInvoiceLine.builder()
+                    .id((long) i)
+                    .invoice(invoice)
+                    .lineIndex(i)
+                    .productName("Heavy Duty PVC Pipe Item #" + i)
+                    .sizeLabel("Size " + i + "mm")
+                    .gstRatePct(new BigDecimal("18.00"))
+                    .quantity(1)
+                    .unitNetPrice(new BigDecimal("1048.89"))
+                    .taxableAmount(new BigDecimal("888.89"))
+                    .taxAmount(new BigDecimal("160.00"))
+                    .lineTotal(new BigDecimal("1048.89"))
+                    .isActiveInCurrentRevision(true)
+                    .build());
+        }
+
+        PdfDocumentService pdfDocumentService = new PdfDocumentService(
+                proxyRepo(ShopSettingsRepository.class, Map.of()),
+                proxyRepo(SalesInvoiceRepository.class, Map.of("findById", () -> Optional.of(invoice))),
+                proxyRepo(SalesInvoiceLineRepository.class, Map.of("findByInvoiceId", () -> manyLines)),
+                proxyRepo(SalesInvoiceRevisionRepository.class, Map.of()),
+                proxyRepo(CustomerReturnRepository.class, Map.of()),
+                proxyRepo(CustomerReceiptRepository.class, Map.of()),
+                proxyRepo(ReceiptAllocationRepository.class, Map.of()),
+                proxyRepo(CustomerRefundRepository.class, Map.of()),
+                proxyRepo(PurchaseRepository.class, Map.of()),
+                proxyRepo(PurchaseReturnRepository.class, Map.of()),
+                proxyRepo(SupplierPaymentRepository.class, Map.of()),
+                proxyRepo(SupplierRefundRepository.class, Map.of()),
+                proxyRepo(OperationalExpenseRepository.class, Map.of()),
+                proxyRepo(CustomerRepository.class, Map.of()),
+                proxyRepo(SupplierRepository.class, Map.of()),
+                null,
+                null
+        );
+
+        byte[] pdfBytes = pdfDocumentService.generateInvoicePdf(99L, InvoiceDisplayFormat.GST);
+        try (PdfReader reader = new PdfReader(pdfBytes)) {
+            int numPages = reader.getNumberOfPages();
+            assertThat(numPages).isGreaterThanOrEqualTo(2);
+
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            String page1 = extractor.getTextFromPage(1).replaceAll("\\s+", " ");
+            String lastPage = extractor.getTextFromPage(numPages).replaceAll("\\s+", " ");
+
+            assertThat(page1).contains("Page 1 of " + numPages);
+            assertThat(page1).contains("Continue to page number 2");
+            assertThat(page1).doesNotContain("Invoice Total (Rs.)");
+            assertThat(page1).doesNotContain("PAYMENT STATUS & SETTLEMENT SUMMARY");
+
+            assertThat(lastPage).contains("Page " + numPages + " of " + numPages);
+            assertThat(lastPage).contains("Invoice Total (Rs.)47200.00");
+            assertThat(lastPage).contains("PAYMENT STATUS & SETTLEMENT SUMMARY");
+            assertThat(lastPage).contains("PAYMENT HISTORY");
+            assertThat(lastPage).doesNotContain("Continue to page number");
+        }
+    }
 }

@@ -188,7 +188,9 @@ public class InvoicePreviewService {
         try {
             Long nextSeq = salesInvoiceRepository.peekNextInvoiceSequence();
             if (nextSeq != null) {
-                estimatedInvoiceNumber = String.format("INV-%05d", nextSeq);
+                estimatedInvoiceNumber = request.isAsQuotation()
+                        ? String.format("Q-%05d", nextSeq)
+                        : String.format("INV-%05d", nextSeq);
             }
         } catch (Exception ex) {
             log.debug("Could not peek next invoice sequence", ex);

@@ -77,11 +77,13 @@ public class InvoiceService {
     private final BusinessClock businessClock;
 
     public InvoiceResponseDto createInvoice(String idempotencyKey, Long actorId, CreateInvoiceRequest request) {
+        String eventType = request.isAsQuotation() ? "SALES_QUOTATION_CREATE" : "SALES_INVOICE_CREATE";
+        String summary = request.isAsQuotation() ? "Customer quotation creation" : "Customer sales invoice creation";
         return businessTransactionExecutor.executeTransaction(
                 idempotencyKey,
                 actorId,
-                "SALES_INVOICE_CREATE",
-                "Customer sales invoice creation",
+                eventType,
+                summary,
                 "POST",
                 "/api/v1/invoices",
                 request,
@@ -90,7 +92,149 @@ public class InvoiceService {
         );
     }
 
+    @Transactional
+    public InvoiceResponseDto updateQuotation(Long quotationId, Long actorId, CreateInvoiceRequest request) {
+        rejectSettlementFieldsForQuotation(request);
+
+        SalesInvoice existing = salesInvoiceRepository.findById(quotationId)
+                .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with ID: " + quotationId));
+        if (existing.getStatus() != InvoiceStatus.QUOTATION) {
+            throw new AppException("NOT_A_QUOTATION",
+                    "Only QUOTATION documents can be edited here (current status: " + existing.getStatus() + ")",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        // Lock requested customer first, then invoice (preserving Customer -> SalesInvoice lock order)
+        PreparedInvoiceData prep = prepareInvoiceCalculation(request, existing.getInvoiceNumber());
+        SalesInvoice invoice = salesInvoiceRepository.findByIdWithLock(quotationId)
+                .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with ID: " + quotationId));
+        if (invoice.getStatus() != InvoiceStatus.QUOTATION) {
+            throw new AppException("NOT_A_QUOTATION",
+                    "Quotation status changed concurrently: " + invoice.getStatus(),
+                    HttpStatus.CONFLICT);
+        }
+
+        invoice.getLines().clear();
+        salesInvoiceRepository.saveAndFlush(invoice);
+
+        Instant now = businessClock.now();
+        applyHeaderFields(invoice, prep, request, actorId, now);
+        invoice.setOriginalPayableAmount(prep.totalPayable());
+        invoice.setSettlementStatus(SettlementStatus.UNPAID);
+        invoice.setTotalAllocatedAmount(BigDecimal.ZERO);
+        for (SalesInvoiceLine line : prep.linesToSave()) {
+            invoice.addLine(line);
+        }
+
+        SalesInvoice saved = salesInvoiceRepository.save(invoice);
+        return toDto(saved);
+    }
+
+    public InvoiceResponseDto finalizeQuotation(Long quotationId, String idempotencyKey, Long actorId, CreateInvoiceRequest request) {
+        return businessTransactionExecutor.executeTransaction(
+                idempotencyKey,
+                actorId,
+                "SALES_QUOTATION_FINALIZE",
+                "Convert customer quotation to posted invoice",
+                "POST",
+                "/api/v1/invoices/" + quotationId + "/finalize",
+                request,
+                InvoiceResponseDto.class,
+                event -> doFinalizeQuotation(quotationId, event, actorId, request)
+        );
+    }
+
+    private InvoiceResponseDto doFinalizeQuotation(Long quotationId, BusinessEvent event, Long actorId, CreateInvoiceRequest request) {
+        SalesInvoice existing = salesInvoiceRepository.findById(quotationId)
+                .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with ID: " + quotationId));
+        if (existing.getStatus() != InvoiceStatus.QUOTATION) {
+            throw new AppException("NOT_A_QUOTATION",
+                    "Only QUOTATION documents can be finalized to an invoice (current status: " + existing.getStatus() + ")",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        String officialInvoiceNumber = toFinalInvoiceNumber(existing.getInvoiceNumber());
+        if (salesInvoiceRepository.findByInvoiceNumber(officialInvoiceNumber).isPresent()) {
+            throw new AppException("INVOICE_NUMBER_EXISTS",
+                    "Invoice number " + officialInvoiceNumber + " is already in use.",
+                    HttpStatus.CONFLICT);
+        }
+
+        // Lock requested customer first, then lock invoice
+        PreparedInvoiceData prep = prepareInvoiceCalculation(request, officialInvoiceNumber);
+        SalesInvoice invoice = salesInvoiceRepository.findByIdWithLock(quotationId)
+                .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with ID: " + quotationId));
+        if (invoice.getStatus() != InvoiceStatus.QUOTATION) {
+            throw new AppException("NOT_A_QUOTATION",
+                    "Quotation status changed concurrently: " + invoice.getStatus(),
+                    HttpStatus.CONFLICT);
+        }
+
+        invoice.getLines().clear();
+        salesInvoiceRepository.saveAndFlush(invoice);
+
+        Instant now = businessClock.now();
+        invoice.setInvoiceNumber(officialInvoiceNumber);
+        invoice.setStatus(InvoiceStatus.POSTED);
+        invoice.setSettlementStatus(prep.totalPayable().compareTo(BigDecimal.ZERO) == 0 ? SettlementStatus.PAID : SettlementStatus.UNPAID);
+        applyHeaderFields(invoice, prep, request, actorId, now);
+        invoice.setOriginalPayableAmount(prep.totalPayable());
+        invoice.setTotalAllocatedAmount(BigDecimal.ZERO);
+        invoice.setBusinessEvent(event);
+        for (SalesInvoiceLine line : prep.linesToSave()) {
+            invoice.addLine(line);
+        }
+
+        SalesInvoice savedInvoice = salesInvoiceRepository.save(invoice);
+        return postStockLedgerAndSettlement(savedInvoice, prep, request, event, actorId, now);
+    }
+
     private InvoiceResponseDto doCreateInvoice(BusinessEvent event, Long actorId, CreateInvoiceRequest request) {
+        if (request.isAsQuotation()) {
+            rejectSettlementFieldsForQuotation(request);
+        }
+
+        Long nextSeq = salesInvoiceRepository.getNextInvoiceSequence();
+        String documentNumber = request.isAsQuotation()
+                ? String.format("Q-%05d", nextSeq)
+                : String.format("INV-%05d", nextSeq);
+
+        PreparedInvoiceData prep = prepareInvoiceCalculation(request, documentNumber);
+        Instant now = businessClock.now();
+
+        InvoiceStatus initialStatus = request.isAsQuotation() ? InvoiceStatus.QUOTATION : InvoiceStatus.POSTED;
+        SettlementStatus initialSettlement = (!request.isAsQuotation() && prep.totalPayable().compareTo(BigDecimal.ZERO) == 0)
+                ? SettlementStatus.PAID
+                : SettlementStatus.UNPAID;
+
+        SalesInvoice invoice = SalesInvoice.builder()
+                .invoiceNumber(documentNumber)
+                .status(initialStatus)
+                .settlementStatus(initialSettlement)
+                .originalPayableAmount(prep.totalPayable())
+                .totalReturnedAmount(BigDecimal.ZERO)
+                .revisionCount(0)
+                .totalAllocatedAmount(BigDecimal.ZERO)
+                .businessEvent(event)
+                .createdAt(now)
+                .createdBy(actorId)
+                .build();
+        applyHeaderFields(invoice, prep, request, actorId, now);
+
+        for (SalesInvoiceLine line : prep.linesToSave()) {
+            invoice.addLine(line);
+        }
+
+        SalesInvoice savedInvoice = salesInvoiceRepository.save(invoice);
+
+        if (request.isAsQuotation()) {
+            return toDto(savedInvoice);
+        }
+
+        return postStockLedgerAndSettlement(savedInvoice, prep, request, event, actorId, now);
+    }
+
+    private PreparedInvoiceData prepareInvoiceCalculation(CreateInvoiceRequest request, String documentNumber) {
         if (request.getLines() == null || request.getLines().isEmpty()) {
             throw new AppException("VALIDATION_FAILED", "Invoice must contain at least one line", HttpStatus.UNPROCESSABLE_ENTITY);
         }
@@ -127,10 +271,6 @@ public class InvoiceService {
             throw new AppException("FUTURE_INVOICE_DATE", "Invoice date cannot be in the future", HttpStatus.UNPROCESSABLE_ENTITY);
         }
         LocalDate dueDate = invoiceDate.plusDays(30);
-
-        Instant now = businessClock.now();
-        Long nextSeq = salesInvoiceRepository.getNextInvoiceSequence();
-        String invoiceNumber = String.format("INV-%05d", nextSeq);
 
         // 4. Calculate lines and build stock posting lines
         List<SalesInvoiceLine> linesToSave = new ArrayList<>();
@@ -209,7 +349,7 @@ public class InvoiceService {
                     .quantity(lineReq.getQuantity())
                     .direction(StockMovementDirection.OUT)
                     .movementType(StockMovementType.SALE)
-                    .sourceEffectKey("SALE-" + invoiceNumber + "-LINE-" + lineIdx)
+                    .sourceEffectKey("SALE-" + documentNumber + "-LINE-" + lineIdx)
                     .build());
 
             fingerprintBuilder.append(variant.getId())
@@ -235,7 +375,6 @@ public class InvoiceService {
             }
         }
 
-        // 5. Header totals & snapshot
         runningGrossTotal = MoneyPolicy.roundMoney(runningGrossTotal);
         runningTotalPayable = MoneyPolicy.roundMoney(runningTotalPayable);
         BigDecimal extraDiscount = request.getExtraDiscountAmount() != null
@@ -254,52 +393,69 @@ public class InvoiceService {
 
         BigDecimal totalTaxable = allTaxAvailable ? MoneyPolicy.roundMoney(runningTaxableAmount) : null;
         BigDecimal totalGst = allTaxAvailable ? MoneyPolicy.roundMoney(runningTaxAmount) : null;
-        BigDecimal subtotalExclTax = totalTaxable;
 
-        SalesInvoice invoice = SalesInvoice.builder()
-                .invoiceNumber(invoiceNumber)
-                .customer(customer)
-                .customerSite(site)
-                .invoiceDate(invoiceDate)
-                .dueDate(dueDate)
-                .displayFormat(request.getDisplayFormat() != null ? request.getDisplayFormat() : InvoiceDisplayFormat.NORMAL)
-                .status(InvoiceStatus.POSTED)
-                .settlementStatus(runningTotalPayable.compareTo(BigDecimal.ZERO) == 0 ? SettlementStatus.PAID : SettlementStatus.UNPAID)
-                .customerName(customer.getName())
-                .customerPhone(customer.getPhone())
-                .customerGstin(customer.getGstin())
-                .customerAddress(formatCustomerAddress(customer))
-                .siteName(site != null ? site.getSiteName() : null)
-                .siteAddress(site != null ? formatSiteAddress(site) : null)
-                .subtotalExclTax(subtotalExclTax)
-                .totalDiscountAmount(totalDiscount)
-                .extraDiscountAmount(extraDiscount)
-                .totalTaxableAmount(totalTaxable)
-                .totalGstAmount(totalGst)
-                .totalPayableAmount(runningTotalPayable)
-                .originalPayableAmount(runningTotalPayable)
-                .totalReturnedAmount(BigDecimal.ZERO)
-                .revisionCount(0)
-                .totalAllocatedAmount(BigDecimal.ZERO)
-                .taxBreakdownAvailable(allTaxAvailable)
-                .pricingFingerprint(computedFingerprint)
-                .notes(request.getNotes())
-                .businessEvent(event)
-                .createdAt(now)
-                .updatedAt(now)
-                .createdBy(actorId)
-                .updatedBy(actorId)
-                .build();
+        return new PreparedInvoiceData(
+                customer,
+                site,
+                invoiceDate,
+                dueDate,
+                linesToSave,
+                stockPostingLines,
+                computedFingerprint,
+                totalTaxable,
+                totalDiscount,
+                extraDiscount,
+                totalTaxable,
+                totalGst,
+                runningTotalPayable,
+                allTaxAvailable
+        );
+    }
 
-        for (SalesInvoiceLine line : linesToSave) {
-            invoice.addLine(line);
-        }
+    private void applyHeaderFields(SalesInvoice invoice,
+                                   PreparedInvoiceData prep,
+                                   CreateInvoiceRequest request,
+                                   Long actorId,
+                                   Instant now) {
+        Customer customer = prep.customer();
+        CustomerSite site = prep.site();
+        invoice.setCustomer(customer);
+        invoice.setCustomerSite(site);
+        invoice.setInvoiceDate(prep.invoiceDate());
+        invoice.setDueDate(prep.dueDate());
+        invoice.setDisplayFormat(request.getDisplayFormat() != null ? request.getDisplayFormat() : InvoiceDisplayFormat.NORMAL);
+        invoice.setCustomerName(customer.getName());
+        invoice.setCustomerPhone(customer.getPhone());
+        invoice.setCustomerGstin(customer.getGstin());
+        invoice.setCustomerAddress(formatCustomerAddress(customer));
+        invoice.setSiteName(site != null ? site.getSiteName() : null);
+        invoice.setSiteAddress(site != null ? formatSiteAddress(site) : null);
+        invoice.setSubtotalExclTax(prep.subtotalExclTax());
+        invoice.setTotalDiscountAmount(prep.totalDiscount());
+        invoice.setExtraDiscountAmount(prep.extraDiscount());
+        invoice.setTotalTaxableAmount(prep.totalTaxable());
+        invoice.setTotalGstAmount(prep.totalGst());
+        invoice.setTotalPayableAmount(prep.totalPayable());
+        invoice.setTaxBreakdownAvailable(prep.allTaxAvailable());
+        invoice.setPricingFingerprint(prep.computedFingerprint());
+        invoice.setNotes(request.getNotes());
+        invoice.setUpdatedAt(now);
+        invoice.setUpdatedBy(actorId);
+    }
 
-        SalesInvoice savedInvoice = salesInvoiceRepository.save(invoice);
+    private InvoiceResponseDto postStockLedgerAndSettlement(SalesInvoice savedInvoice,
+                                                            PreparedInvoiceData prep,
+                                                            CreateInvoiceRequest request,
+                                                            BusinessEvent event,
+                                                            Long actorId,
+                                                            Instant now) {
+        Customer customer = prep.customer();
+        String invoiceNumber = savedInvoice.getInvoiceNumber();
+        LocalDate invoiceDate = prep.invoiceDate();
 
-        // 6. Atomic Stock Deduction (Enforces non-negative stock invariant)
+        // Atomic Stock Deduction (Enforces non-negative stock invariant)
         stockPostingService.postMovements(StockPostingRequest.builder()
-                .lines(stockPostingLines)
+                .lines(prep.stockPostingLines())
                 .businessEventId(event.getId())
                 .actorId(actorId)
                 .occurredAt(now)
@@ -309,7 +465,7 @@ public class InvoiceService {
                 .allowInactiveVariants(false)
                 .build());
 
-        // 7. Append Customer Ledger Entry (+totalPayableAmount: customer owes shop)
+        // Append Customer Ledger Entry (+totalPayableAmount: customer owes shop)
         customerLedgerService.appendLedgerEntry(
                 customer,
                 event,
@@ -320,10 +476,9 @@ public class InvoiceService {
                 "Sales invoice: " + invoiceNumber
         );
 
-        // 8. Handle Upfront Receipt or Advance Credit Application
+        // Handle Upfront Receipt or Advance Credit Application
         BigDecimal allocatedSoFar = BigDecimal.ZERO;
 
-        // 8a. Upfront receipt components
         if (request.getReceiptComponents() != null && !request.getReceiptComponents().isEmpty()) {
             BigDecimal componentTotal = request.getReceiptComponents().stream()
                     .map(PaymentComponentDto::getAmount)
@@ -354,7 +509,6 @@ public class InvoiceService {
             }
         }
 
-        // 8b. Apply unallocated advance credit if requested
         if (request.getApplyAdvanceAmount() != null && request.getApplyAdvanceAmount().compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal advanceToApply = request.getApplyAdvanceAmount();
             BigDecimal remainingOutstanding = savedInvoice.getTotalPayableAmount().subtract(allocatedSoFar);
@@ -399,12 +553,8 @@ public class InvoiceService {
                 remainingAdvanceToDeduct = remainingAdvanceToDeduct.subtract(deduct);
                 allocatedSoFar = allocatedSoFar.add(deduct);
             }
-
-            savedInvoice.setTotalAllocatedAmount(MoneyPolicy.roundMoney(allocatedSoFar));
-            salesInvoiceRepository.save(savedInvoice);
         }
 
-        // Re-evaluate settlement status
         savedInvoice.setTotalAllocatedAmount(MoneyPolicy.roundMoney(allocatedSoFar));
         if (savedInvoice.getTotalPayableAmount().compareTo(BigDecimal.ZERO) == 0 ||
                 savedInvoice.getTotalAllocatedAmount().compareTo(savedInvoice.getTotalPayableAmount()) >= 0) {
@@ -419,10 +569,64 @@ public class InvoiceService {
         return toDto(savedInvoice);
     }
 
+    private static void rejectSettlementFieldsForQuotation(CreateInvoiceRequest request) {
+        if ((request.getReceiptComponents() != null && !request.getReceiptComponents().isEmpty())
+                || (request.getApplyAdvanceAmount() != null && request.getApplyAdvanceAmount().compareTo(BigDecimal.ZERO) > 0)) {
+            throw new AppException("QUOTATION_NO_SETTLEMENT",
+                    "Payments or advance credits cannot be recorded on a quotation until it is finalized into an invoice.",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    private static String toFinalInvoiceNumber(String quotationNumber) {
+        if (quotationNumber == null) {
+            throw new AppException("INVALID_QUOTATION_NUMBER",
+                    "Quotation number is missing.",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        if (quotationNumber.startsWith("Q-INV-")) {
+            return "INV-" + quotationNumber.substring(6);
+        }
+        if (quotationNumber.startsWith("Q-")) {
+            return "INV-" + quotationNumber.substring(2);
+        }
+        if (quotationNumber.startsWith("Q")) {
+            return "INV-" + quotationNumber.substring(1);
+        }
+        throw new AppException("INVALID_QUOTATION_NUMBER",
+                "Quotation number does not start with Q prefix: " + quotationNumber,
+                HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+
+    private record PreparedInvoiceData(
+            Customer customer,
+            CustomerSite site,
+            LocalDate invoiceDate,
+            LocalDate dueDate,
+            List<SalesInvoiceLine> linesToSave,
+            List<StockPostingLine> stockPostingLines,
+            String computedFingerprint,
+            BigDecimal subtotalExclTax,
+            BigDecimal totalDiscount,
+            BigDecimal extraDiscount,
+            BigDecimal totalTaxable,
+            BigDecimal totalGst,
+            BigDecimal totalPayable,
+            boolean allTaxAvailable
+    ) {}
+
     @Transactional(readOnly = true)
     public InvoiceResponseDto getInvoiceById(Long id) {
         SalesInvoice invoice = salesInvoiceRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with ID: " + id));
+        return toDto(invoice);
+    }
+
+    @Transactional(readOnly = true)
+    public InvoiceResponseDto getInvoiceByNumber(String invoiceNumber) {
+        String trimmed = invoiceNumber != null ? invoiceNumber.trim() : "";
+        SalesInvoice invoice = salesInvoiceRepository.findByInvoiceNumberIgnoreCase(trimmed)
+                .orElseThrow(() -> new ResourceNotFoundException("SalesInvoice not found with number: " + trimmed));
         return toDto(invoice);
     }
 

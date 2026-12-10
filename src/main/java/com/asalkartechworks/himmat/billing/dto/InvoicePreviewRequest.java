@@ -32,6 +32,9 @@ public class InvoicePreviewRequest {
     @Builder.Default
     private InvoiceDisplayFormat displayFormat = InvoiceDisplayFormat.NORMAL;
 
+    @Builder.Default
+    private boolean asQuotation = false;
+
     @DecimalMin(value = "0.00", message = "extraDiscountAmount cannot be negative")
     private BigDecimal extraDiscountAmount;
 

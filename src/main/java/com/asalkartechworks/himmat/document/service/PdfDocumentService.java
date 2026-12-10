@@ -9,6 +9,7 @@ import com.asalkartechworks.himmat.billing.model.CustomerRefundComponent;
 import com.asalkartechworks.himmat.billing.model.CustomerReturn;
 import com.asalkartechworks.himmat.billing.model.CustomerReturnLine;
 import com.asalkartechworks.himmat.billing.model.InvoiceDisplayFormat;
+import com.asalkartechworks.himmat.billing.model.InvoiceStatus;
 import com.asalkartechworks.himmat.billing.model.ReceiptAllocation;
 import com.asalkartechworks.himmat.billing.model.SalesInvoice;
 import com.asalkartechworks.himmat.billing.model.SalesInvoiceLine;
@@ -54,8 +55,12 @@ import com.lowagie.text.Font;
 import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
+import com.lowagie.text.pdf.BaseFont;
+import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
+import com.lowagie.text.pdf.PdfPageEventHelper;
+import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -68,6 +73,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -133,13 +139,19 @@ public class PdfDocumentService {
 
         InvoiceDisplayFormat format = requestedFormat != null ? requestedFormat : invoice.getDisplayFormat();
         boolean isGst = (format == InvoiceDisplayFormat.GST);
+        boolean isQuotation = (invoice.getStatus() == InvoiceStatus.QUOTATION);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document document = new Document(PageSize.A4, 36, 36, 36, 36);
-        PdfWriter.getInstance(document, out);
+        Document document = new Document(PageSize.A4, 36, 36, 36, 52);
+        PdfWriter writer = PdfWriter.getInstance(document, out);
+        writer.setPageEvent(new ContinuationFooterPageEvent());
         document.open();
 
-        addHeaderSection(document, settings, isGst ? "TAX INVOICE" : "INVOICE", "Invoice No: ", invoice.getInvoiceNumber(), invoice.getInvoiceDate());
+        String docTitle = isQuotation
+                ? (isGst ? "QUOTATION (TAX)" : "QUOTATION")
+                : (isGst ? "TAX INVOICE" : "INVOICE");
+        String docLabel = isQuotation ? "Quotation No: " : "Invoice No: ";
+        addHeaderSection(document, settings, docTitle, docLabel, invoice.getInvoiceNumber(), invoice.getInvoiceDate());
         if (isGst) {
             addGstInvoicePartySection(document, invoice);
         } else {
@@ -165,6 +177,7 @@ public class PdfDocumentService {
         addInvoiceLineItemsTable(
                 document,
                 isGst,
+                isQuotation,
                 rows,
                 invoice.getTotalTaxableAmount(),
                 invoice.getTotalGstAmount(),
@@ -173,18 +186,27 @@ public class PdfDocumentService {
                 invoice.getTotalPayableAmount()
         );
 
-        // Settlement & Balance Summary
-        addInvoiceSettlementSummary(document, invoice);
+        if (!isQuotation) {
+            // Settlement & Balance Summary
+            addInvoiceSettlementSummary(document, invoice);
 
-        // Payment & Credit Allocation History
-        addInvoicePaymentHistory(document, invoice, allocations);
+            // Payment & Credit Allocation History
+            addInvoicePaymentHistory(document, invoice, allocations);
 
-        // Returns & Credit Notes Applied (when present)
-        if (!returns.isEmpty()) {
-            addInvoiceReturnHistory(document, invoice, returns);
+            // Returns & Credit Notes Applied (when present)
+            if (!returns.isEmpty()) {
+                addInvoiceReturnHistory(document, invoice, returns);
+            }
+
+            addFooterNote(document, "Thank you for your business!");
+        } else {
+            if (invoice.getNotes() != null && !invoice.getNotes().isBlank()) {
+                Paragraph notesPara = new Paragraph("Notes: " + invoice.getNotes().trim(), FONT_MUTED);
+                notesPara.setSpacingAfter(8);
+                document.add(notesPara);
+            }
+            addFooterNote(document, "Quotation / Estimate Only — Present " + invoice.getInvoiceNumber() + " to confirm and convert into an official invoice.");
         }
-
-        addFooterNote(document, "Thank you for your business!");
         document.close();
         return out.toByteArray();
     }
@@ -196,10 +218,13 @@ public class PdfDocumentService {
                 ? customerRepository.findById(preview.getCustomerId()).orElse(null)
                 : null;
         boolean isGst = (preview.getDisplayFormat() == InvoiceDisplayFormat.GST);
+        boolean isQuotationPreview = preview.getEstimatedInvoiceNumber() != null
+                && preview.getEstimatedInvoiceNumber().startsWith("Q-");
         LocalDate effectiveDate = invoiceDate != null ? invoiceDate : LocalDate.now(BusinessClock.BUSINESS_ZONE);
 
         SalesInvoice syntheticInvoice = SalesInvoice.builder()
                 .invoiceNumber("PREVIEW")
+                .status(isQuotationPreview ? InvoiceStatus.QUOTATION : InvoiceStatus.POSTED)
                 .customer(customer)
                 .customerName(preview.getCustomerName())
                 .customerPhone(customer != null ? customer.getPhone() : null)
@@ -216,14 +241,19 @@ public class PdfDocumentService {
                 .build();
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document document = new Document(PageSize.A4, 36, 36, 36, 36);
-        PdfWriter.getInstance(document, out);
+        Document document = new Document(PageSize.A4, 36, 36, 36, 52);
+        PdfWriter writer = PdfWriter.getInstance(document, out);
+        writer.setPageEvent(new ContinuationFooterPageEvent());
         document.open();
 
         String previewDocNum = (preview.getEstimatedInvoiceNumber() != null && !preview.getEstimatedInvoiceNumber().isBlank())
                 ? preview.getEstimatedInvoiceNumber() + " (Est.)"
                 : "DRAFT / PREVIEW";
-        addHeaderSection(document, settings, isGst ? "TAX INVOICE (PREVIEW)" : "INVOICE (PREVIEW)", "Invoice No: ", previewDocNum, effectiveDate);
+        String previewTitle = isQuotationPreview
+                ? (isGst ? "QUOTATION (TAX PREVIEW)" : "QUOTATION (PREVIEW)")
+                : (isGst ? "TAX INVOICE (PREVIEW)" : "INVOICE (PREVIEW)");
+        String previewLabel = isQuotationPreview ? "Quotation No: " : "Invoice No: ";
+        addHeaderSection(document, settings, previewTitle, previewLabel, previewDocNum, effectiveDate);
         if (isGst) {
             addGstInvoicePartySection(document, syntheticInvoice);
         } else {
@@ -247,6 +277,7 @@ public class PdfDocumentService {
         addInvoiceLineItemsTable(
                 document,
                 isGst,
+                isQuotationPreview,
                 rows,
                 preview.getTotalTaxableAmount(),
                 preview.getTotalTaxAmount(),
@@ -280,15 +311,19 @@ public class PdfDocumentService {
 
     private void addInvoiceLineItemsTable(Document document,
                                           boolean isGst,
+                                          boolean isQuotation,
                                           List<PdfInvoiceRow> rows,
                                           BigDecimal headerTotalTaxable,
                                           BigDecimal headerTotalGst,
                                           BigDecimal extraDiscount,
                                           BigDecimal totalDiscount,
                                           BigDecimal totalPayable) {
+        String grandTotalLabel = isQuotation ? "Quotation Total (Rs.)" : "Invoice Total (Rs.)";
         if (isGst) {
             float[] widths = {1.0f, 4.4f, 1.8f, 1.3f, 1.5f, 1.8f, 0.9f, 2.3f};
             PdfPTable table = createTable(widths);
+            table.setHeaderRows(1);
+            table.setSpacingAfter(0);
             addHeaderCell(table, "Sl");
             addHeaderCell(table, "Description of Goods");
             addHeaderCell(table, "HSN/SAC");
@@ -334,6 +369,7 @@ public class PdfDocumentService {
                 addCell(table, "PCS", Element.ALIGN_CENTER);
                 addCell(table, formatMoney(lineTaxable), Element.ALIGN_RIGHT);
             }
+            document.add(table);
 
             BigDecimal totalTaxable = headerTotalTaxable != null ? headerTotalTaxable : computedTaxableSum;
             BigDecimal totalGst = headerTotalGst != null ? headerTotalGst : computedGstSum;
@@ -346,17 +382,24 @@ public class PdfDocumentService {
                 halfRateSuffix = " (" + singleHalf.toPlainString() + "%)";
             }
 
-            addSummaryRow(table, "Taxable Subtotal", formatMoney(totalTaxable), 7);
-            addSummaryRow(table, "CGST" + halfRateSuffix, formatMoney(cgst), 7);
-            addSummaryRow(table, "SGST" + halfRateSuffix, formatMoney(sgst), 7);
+            // Totals placed once at the very end of the item list and kept together
+            PdfPTable summaryTable = createTable(widths);
+            summaryTable.setSpacingBefore(0);
+            summaryTable.setSpacingAfter(12);
+            summaryTable.setKeepTogether(true);
+            addSummaryRow(summaryTable, "Taxable Subtotal", formatMoney(totalTaxable), 7);
+            addSummaryRow(summaryTable, "CGST" + halfRateSuffix, formatMoney(cgst), 7);
+            addSummaryRow(summaryTable, "SGST" + halfRateSuffix, formatMoney(sgst), 7);
             if (extraDiscount != null && extraDiscount.compareTo(BigDecimal.ZERO) > 0) {
-                addSummaryRow(table, "Less: Extra Discount", "-" + formatMoney(extraDiscount), 7);
+                addSummaryRow(summaryTable, "Less: Extra Discount", "-" + formatMoney(extraDiscount), 7);
             }
-            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(totalPayable), 7);
-            document.add(table);
+            addGrandTotalRow(summaryTable, grandTotalLabel, formatMoney(totalPayable), 7);
+            document.add(summaryTable);
         } else {
             float[] widths = {1.5f, 6.5f, 2.5f, 1.5f, 2.5f, 2.5f};
             PdfPTable table = createTable(widths);
+            table.setHeaderRows(1);
+            table.setSpacingAfter(0);
             addHeaderCell(table, "#");
             addHeaderCell(table, "Item Description");
             addHeaderCell(table, "Size");
@@ -373,18 +416,25 @@ public class PdfDocumentService {
                 addCell(table, formatMoney(line.unitNetPrice()), Element.ALIGN_RIGHT);
                 addCell(table, formatMoney(line.lineTotal()), Element.ALIGN_RIGHT);
             }
+            document.add(table);
 
             BigDecimal extraDisc = extraDiscount != null ? extraDiscount : BigDecimal.ZERO;
             BigDecimal totalDisc = totalDiscount != null ? totalDiscount : BigDecimal.ZERO;
             BigDecimal itemDisc = totalDisc.subtract(extraDisc).max(BigDecimal.ZERO);
+
+            // Totals placed once at the very end of the item list and kept together
+            PdfPTable summaryTable = createTable(widths);
+            summaryTable.setSpacingBefore(0);
+            summaryTable.setSpacingAfter(12);
+            summaryTable.setKeepTogether(true);
             if (itemDisc.compareTo(BigDecimal.ZERO) > 0) {
-                addSummaryRow(table, extraDisc.compareTo(BigDecimal.ZERO) > 0 ? "Item Discount" : "Total Discount", "-" + formatMoney(itemDisc), 5);
+                addSummaryRow(summaryTable, extraDisc.compareTo(BigDecimal.ZERO) > 0 ? "Item Discount" : "Total Discount", "-" + formatMoney(itemDisc), 5);
             }
             if (extraDisc.compareTo(BigDecimal.ZERO) > 0) {
-                addSummaryRow(table, "Extra Discount", "-" + formatMoney(extraDisc), 5);
+                addSummaryRow(summaryTable, "Extra Discount", "-" + formatMoney(extraDisc), 5);
             }
-            addGrandTotalRow(table, "Invoice Total (Rs.)", formatMoney(totalPayable), 5);
-            document.add(table);
+            addGrandTotalRow(summaryTable, grandTotalLabel, formatMoney(totalPayable), 5);
+            document.add(summaryTable);
         }
     }
 
@@ -1001,34 +1051,47 @@ public class PdfDocumentService {
         PdfPCell right = new PdfPCell();
         right.setBorder(PdfPCell.NO_BORDER);
         right.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        if (invoice.getDueDate() != null) {
-            Paragraph duePara = new Paragraph("Due Date: " + invoice.getDueDate().format(DATE_FMT), FONT_BODY_BOLD);
-            duePara.setAlignment(Element.ALIGN_RIGHT);
-            right.addElement(duePara);
+        if (invoice.getStatus() == InvoiceStatus.QUOTATION) {
+            Paragraph qStatus = new Paragraph(
+                    "Status: QUOTATION (Estimate)",
+                    new Font(Font.HELVETICA, 9, Font.BOLD, new Color(15, 118, 110))
+            );
+            qStatus.setAlignment(Element.ALIGN_RIGHT);
+            right.addElement(qStatus);
+            Paragraph qNote = new Paragraph("No stock or payment posted yet", FONT_MUTED);
+            qNote.setAlignment(Element.ALIGN_RIGHT);
+            qNote.setSpacingBefore(2);
+            right.addElement(qNote);
+        } else {
+            if (invoice.getDueDate() != null) {
+                Paragraph duePara = new Paragraph("Due Date: " + invoice.getDueDate().format(DATE_FMT), FONT_BODY_BOLD);
+                duePara.setAlignment(Element.ALIGN_RIGHT);
+                right.addElement(duePara);
+            }
+
+            SettlementStatus status = invoice.getSettlementStatus() != null ? invoice.getSettlementStatus() : SettlementStatus.UNPAID;
+            Color statusColor = switch (status) {
+                case PAID -> new Color(0, 120, 70);
+                case PARTIALLY_PAID -> new Color(180, 100, 0);
+                case UNPAID -> new Color(180, 30, 30);
+            };
+            Paragraph statusPara = new Paragraph(
+                    "Payment Status: " + formatSettlementStatus(status),
+                    new Font(Font.HELVETICA, 9, Font.BOLD, statusColor)
+            );
+            statusPara.setAlignment(Element.ALIGN_RIGHT);
+            statusPara.setSpacingBefore(3);
+            right.addElement(statusPara);
+
+            BigDecimal outstanding = invoice.getOutstandingAmount();
+            Paragraph outPara = new Paragraph(
+                    "Balance Due: Rs. " + formatMoney(outstanding),
+                    outstanding.compareTo(BigDecimal.ZERO) > 0 ? FONT_BODY_BOLD : FONT_MUTED
+            );
+            outPara.setAlignment(Element.ALIGN_RIGHT);
+            outPara.setSpacingBefore(2);
+            right.addElement(outPara);
         }
-
-        SettlementStatus status = invoice.getSettlementStatus() != null ? invoice.getSettlementStatus() : SettlementStatus.UNPAID;
-        Color statusColor = switch (status) {
-            case PAID -> new Color(0, 120, 70);
-            case PARTIALLY_PAID -> new Color(180, 100, 0);
-            case UNPAID -> new Color(180, 30, 30);
-        };
-        Paragraph statusPara = new Paragraph(
-                "Payment Status: " + formatSettlementStatus(status),
-                new Font(Font.HELVETICA, 9, Font.BOLD, statusColor)
-        );
-        statusPara.setAlignment(Element.ALIGN_RIGHT);
-        statusPara.setSpacingBefore(3);
-        right.addElement(statusPara);
-
-        BigDecimal outstanding = invoice.getOutstandingAmount();
-        Paragraph outPara = new Paragraph(
-                "Balance Due: Rs. " + formatMoney(outstanding),
-                outstanding.compareTo(BigDecimal.ZERO) > 0 ? FONT_BODY_BOLD : FONT_MUTED
-        );
-        outPara.setAlignment(Element.ALIGN_RIGHT);
-        outPara.setSpacingBefore(2);
-        right.addElement(outPara);
 
         table.addCell(right);
         document.add(table);
@@ -1083,7 +1146,10 @@ public class PdfDocumentService {
         if (buyerGstin != null && !buyerGstin.isBlank()) {
             shipTo.addElement(new Paragraph("GSTIN/UIN: " + buyerGstin, FONT_BODY));
         }
-        if (invoice.getDueDate() != null) {
+        if (invoice.getStatus() == InvoiceStatus.QUOTATION) {
+            Paragraph qPara = new Paragraph("Status: QUOTATION (Estimate)", FONT_MUTED);
+            shipTo.addElement(qPara);
+        } else if (invoice.getDueDate() != null) {
             shipTo.addElement(new Paragraph("Due Date: " + invoice.getDueDate().format(DATE_FMT), FONT_MUTED));
         }
         table.addCell(shipTo);
@@ -1101,6 +1167,7 @@ public class PdfDocumentService {
         PdfPTable table = createTable(widths);
         table.setSpacingBefore(2);
         table.setSpacingAfter(12);
+        table.setKeepTogether(true);
 
         SettlementStatus status = invoice.getSettlementStatus() != null ? invoice.getSettlementStatus() : SettlementStatus.UNPAID;
         BigDecimal totalReturned = invoice.getTotalReturnedAmount() != null ? invoice.getTotalReturnedAmount() : BigDecimal.ZERO;
@@ -1147,6 +1214,7 @@ public class PdfDocumentService {
 
         float[] widths = {2.1f, 2.3f, 2.7f, 4.1f, 2.3f};
         PdfPTable table = createTable(widths);
+        table.setHeaderRows(1);
         table.setSpacingBefore(2);
         table.setSpacingAfter(12);
 
@@ -1196,6 +1264,7 @@ public class PdfDocumentService {
 
         float[] widths = {2.2f, 2.2f, 6.8f, 2.3f};
         PdfPTable table = createTable(widths);
+        table.setHeaderRows(1);
         table.setSpacingBefore(2);
         table.setSpacingAfter(12);
 
@@ -1349,5 +1418,74 @@ public class PdfDocumentService {
     private String formatMoney(BigDecimal amount) {
         if (amount == null) return "0.00";
         return amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /**
+     * Stamps multi-page continuation notice ("Continue to page number X") at the bottom of intermediate pages
+     * and page numbers ("Page X of Y") across multi-page invoice / quotation PDFs.
+     */
+    private static final class ContinuationFooterPageEvent extends PdfPageEventHelper {
+        private record PageTemplateEntry(int pageNumber, PdfTemplate continuationTemplate, PdfTemplate pageInfoTemplate) {}
+
+        private final List<PageTemplateEntry> entries = new ArrayList<>();
+        private final BaseFont baseFont;
+        private int lastPageNumber = 0;
+
+        ContinuationFooterPageEvent() {
+            try {
+                this.baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
+            } catch (Exception e) {
+                throw new IllegalStateException("Failed to initialize PDF base font", e);
+            }
+        }
+
+        @Override
+        public void onEndPage(PdfWriter writer, Document document) {
+            int currentPage = writer.getPageNumber();
+            lastPageNumber = Math.max(lastPageNumber, currentPage);
+
+            PdfContentByte cb = writer.getDirectContent();
+            PdfTemplate pageInfoTemplate = cb.createTemplate(120, 16);
+            PdfTemplate continuationTemplate = cb.createTemplate(240, 16);
+
+            float leftX = document.left();
+            float rightX = document.right();
+            float footerY = document.bottom() - 24;
+
+            cb.addTemplate(pageInfoTemplate, leftX, footerY);
+            cb.addTemplate(continuationTemplate, rightX - 240, footerY);
+
+            entries.add(new PageTemplateEntry(currentPage, continuationTemplate, pageInfoTemplate));
+        }
+
+        @Override
+        public void onCloseDocument(PdfWriter writer, Document document) {
+            int totalPages = Math.max(lastPageNumber, 1);
+            if (totalPages <= 1) {
+                return;
+            }
+            for (PageTemplateEntry entry : entries) {
+                entry.pageInfoTemplate().beginText();
+                entry.pageInfoTemplate().setFontAndSize(baseFont, 8);
+                entry.pageInfoTemplate().setColorFill(Color.GRAY);
+                entry.pageInfoTemplate().showText("Page " + entry.pageNumber() + " of " + totalPages);
+                entry.pageInfoTemplate().endText();
+
+                if (entry.pageNumber() < totalPages) {
+                    String contText = "Continue to page number " + (entry.pageNumber() + 1);
+                    entry.continuationTemplate().beginText();
+                    entry.continuationTemplate().setFontAndSize(baseFont, 8.5f);
+                    entry.continuationTemplate().setColorFill(Color.DARK_GRAY);
+                    entry.continuationTemplate().showTextAligned(
+                            Element.ALIGN_RIGHT,
+                            contText,
+                            240,
+                            0,
+                            0
+                    );
+                    entry.continuationTemplate().endText();
+                }
+            }
+        }
     }
 }

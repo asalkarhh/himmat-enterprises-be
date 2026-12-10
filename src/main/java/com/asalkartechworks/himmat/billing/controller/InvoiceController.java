@@ -29,6 +29,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -69,10 +70,41 @@ public class InvoiceController {
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('SALES_READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
-    @Operation(summary = "Get invoice by ID", description = "Retrieve complete details of a customer sales invoice including lines, settlement status, and receipt allocations")
+    @Operation(summary = "Get invoice by ID", description = "Retrieve complete details of a customer sales invoice or quotation including lines, settlement status, and receipt allocations")
     public ResponseEntity<ApiResponse<InvoiceResponseDto>> getInvoiceById(@PathVariable Long id) {
         InvoiceResponseDto dto = invoiceService.getInvoiceById(id);
         return ResponseEntity.ok(ApiResponse.of(dto));
+    }
+
+    @GetMapping("/by-number/{invoiceNumber}")
+    @PreAuthorize("hasAnyAuthority('SALES_READ', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @Operation(summary = "Get invoice or quotation by number", description = "Lookup a sales invoice or quotation by exact number (e.g. Q-00010 or INV-00010)")
+    public ResponseEntity<ApiResponse<InvoiceResponseDto>> getInvoiceByNumber(@PathVariable String invoiceNumber) {
+        InvoiceResponseDto dto = invoiceService.getInvoiceByNumber(invoiceNumber);
+        return ResponseEntity.ok(ApiResponse.of(dto));
+    }
+
+    @PutMapping("/{id}/quotation")
+    @PreAuthorize("hasAnyAuthority('SALES_WRITE', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @Operation(summary = "Update quotation", description = "Edit lines, customer, discounts, GST, or notes of an existing QUOTATION without posting stock or ledger entries")
+    public ResponseEntity<ApiResponse<InvoiceResponseDto>> updateQuotation(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody CreateInvoiceRequest request) {
+        InvoiceResponseDto response = invoiceService.updateQuotation(id, principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.of(response));
+    }
+
+    @PostMapping("/{id}/finalize")
+    @PreAuthorize("hasAnyAuthority('SALES_WRITE', 'ROLE_OWNER', 'ROLE_MANAGER')")
+    @Operation(summary = "Finalize quotation to posted invoice", description = "Replaces the Q- prefix with INV- preserving the same serial, deducts stock, posts ledger, and records optional settlement")
+    public ResponseEntity<ApiResponse<InvoiceResponseDto>> finalizeQuotation(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody CreateInvoiceRequest request) {
+        InvoiceResponseDto response = invoiceService.finalizeQuotation(id, idempotencyKey, principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.of(response));
     }
 
     @GetMapping

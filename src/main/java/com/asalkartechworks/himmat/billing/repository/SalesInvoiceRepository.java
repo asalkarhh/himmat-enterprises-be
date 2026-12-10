@@ -23,6 +23,8 @@ public interface SalesInvoiceRepository extends JpaRepository<SalesInvoice, Long
 
     Optional<SalesInvoice> findByInvoiceNumber(String invoiceNumber);
 
+    Optional<SalesInvoice> findByInvoiceNumberIgnoreCase(String invoiceNumber);
+
     @Query(value = "SELECT nextval('seq_invoice_number')", nativeQuery = true)
     Long getNextInvoiceSequence();
 
